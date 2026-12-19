@@ -1,0 +1,99 @@
+{
+  "$comment": "统一模型配置。所有模型调用都从这里取，代码里不写死任何模型名。换模型/换厂商只改这个文件。",
+
+  "providers": {
+    "ark": {
+      "label": "火山方舟",
+      "kind": "openai",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "apiKeyEnv": "ARK_API_KEY"
+    },
+    "anthropic": {
+      "label": "Anthropic / Claude",
+      "kind": "anthropic",
+      "baseUrlEnv": "ANTHROPIC_BASE_URL",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKeyEnv": "ANTHROPIC_AUTH_TOKEN"
+    },
+    "openai": {
+      "label": "OpenAI 兼容端点",
+      "kind": "openai",
+      "baseUrlEnv": "OPENAI_BASE_URL",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKeyEnv": "OPENAI_API_KEY"
+    }
+  },
+
+  "$roleComment": "按用途声明角色。流水线只认角色名，不认具体模型。",
+  "roles": {
+    "research": {
+      "label": "资料搜集（需联网）",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "responses",
+      "tools": ["web_search"],
+      "maxOutputTokens": 8000,
+      "$note": "web_search 需在火山控制台开通内容插件，未开通时 search provider 会降级"
+    },
+    "outline": {
+      "label": "大纲生成",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.6,
+      "maxOutputTokens": 8000
+    },
+    "writer": {
+      "label": "正文写作",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.75,
+      "maxOutputTokens": 16000
+    },
+    "vision": {
+      "label": "配图审核（看图判断是否贴题）",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.2,
+      "maxOutputTokens": 2000
+    },
+    "image": {
+      "label": "封面 / 示意图生成",
+      "provider": "ark",
+      "model": "doubao-seedream-5-0-flash-260915",
+      "api": "images",
+      "size": "2048x1152",
+      "watermark": false
+    }
+  },
+
+  "$searchComment": "配图与资料的搜索来源，按顺序尝试，第一个可用的生效。",
+  "search": {
+    "chain": ["ark", "mock"],
+    "providers": {
+      "ark": {
+        "label": "方舟联网搜索",
+        "role": "research"
+      },
+      "mock": {
+        "label": "离线占位（插件未开通时兜底，便于跑通流程）"
+      }
+    }
+  },
+
+  "imagePolicy": {
+    "$comment": "配图策略：优先真实原图，搜不到再回退 AI 生成示意图",
+    "preferOriginal": true,
+    "fallbackToGenerated": true,
+    "candidatesPerSection": 6,
+    "minWidth": 480,
+    "$minWidthNote": "低于此宽度的图直接淘汰。480 是实测值：国内门户正文主图常为 550px，而 App 下载条/图标多在 440px 以下，480 刚好分开两者。",
+    "trustedDomainHint": [
+      "gov.cn", "xinhuanet.com", "people.com.cn", "cctv.com",
+      "reuters.com", "apnews.com", "bbc.com", "nytimes.com",
+      "nvidia.com", "apple.com", "nature.com", "science.org"
+    ]
+  }
+}

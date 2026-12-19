@@ -1,0 +1,6 @@
+.env
+node_modules/
+data/projects/*.json
+data/assets/
+*.log
+.DS_Store

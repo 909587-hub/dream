@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 文章工作台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="side">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>AI 文章工作台</h1>
+    </div>
+
+    <button class="btn primary block" id="newBtn">+ 新建选题</button>
+
+    <div class="side-title">我的项目</div>
+    <div class="plist" id="plist"></div>
+
+    <div class="side-foot">
+      <div class="side-title">模型配置</div>
+      <div id="health" class="health"></div>
+      <div class="hint">改模型请编辑 <code>config/models.json</code></div>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="empty" id="empty">
+      <h2>从一个选题开始</h2>
+      <p>搜集资料 → 生成大纲 → 撰写正文 → 章节配图 → 排版 → 封面</p>
+      <button class="btn primary" id="newBtn2">新建选题</button>
+    </div>
+
+    <div class="work" id="work" hidden>
+      <header class="topbar">
+        <div class="topic">
+          <h2 id="wTitle"></h2>
+          <div class="sub" id="wSub"></div>
+        </div>
+        <div class="topacts">
+          <a class="btn ghost" id="previewBtn" target="_blank">预览</a>
+          <a class="btn ghost" id="expMd">导出 MD</a>
+          <a class="btn ghost" id="expHtml">导出 HTML</a>
+          <button class="btn ghost danger" id="delBtn">删除</button>
+        </div>
+      </header>
+
+      <nav class="steps" id="steps"></nav>
+
+      <section class="panel" id="panel"></section>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="sheet">
+    <h3>新建选题</h3>
+    <label>选题 <span class="req">*</span></label>
+    <textarea id="mTopic" rows="3" placeholder="例如：2026 年国产 AI 芯片的真实差距在哪里"></textarea>
+    <label>补充要求</label>
+    <textarea id="mNotes" rows="2" placeholder="想强调的角度、必须覆盖的内容、要避开的方向…"></textarea>
+    <div class="row">
+      <div>
+        <label>目标字数</label>
+        <input id="mWords" type="number" value="2000" min="500" step="100">
+      </div>
+      <div class="grow">
+        <label>语言风格</label>
+        <input id="mStyle" value="专业、克制、有信息密度">
+      </div>
+    </div>
+    <div class="sheet-acts">
+      <button class="btn" id="mCancel">取消</button>
+      <button class="btn primary" id="mOk">创建</button>
+    </div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox" hidden><img id="lbImg" alt=""></div>
+<div class="toast" id="toast" hidden></div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
