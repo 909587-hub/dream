@@ -128,7 +128,9 @@ dream/
 - 开发：
   - 后端 `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8001`（`API_PORT` 默认 8001；本机 8000 被其他项目占用；启动时自动执行 Alembic 迁移并启动任务 worker）
   - 前端 `cd frontend && npm run dev`（Vite 代理 `/api`、`/assets` 到 8001；dev 端口 5174）
-  - 后端测试/检查：`.venv/bin/pytest`、`.venv/bin/ruff check .`、`.venv/bin/pyright app tests`
+  - 后端测试/检查：`.venv/bin/pytest`、`.venv/bin/ruff check .`、`.venv/bin/pyright`；依赖锁定用 `backend/requirements.lock`（运行时）与 `requirements-dev.lock`（开发/CI），由干净 Python 3.12 环境 `pip freeze` 生成
+- 可观测相关环境变量：`LOG_LEVEL`（默认 `INFO`）、`RATE_LIMIT_PER_MINUTE`（默认 60，0 关闭）
+- Docker：根目录 `Dockerfile` + `docker-compose.yml`（`docker compose up --build` → `http://127.0.0.1:8001/`）
   - 前端测试/检查：`npm run typecheck`、`npm test`（Vitest）、`npm run test:e2e`（先 `vite build`，再 Playwright 跑主流程）
 - 生产：`vite build` 产物由 FastAPI 的 `SPAStaticFiles` 托管（history 路由回退到 `index.html`），单容器；`data/` 作为卷持久化
 - 静态资源前缀：前端构建产物放 `/static/`（`vite.config.ts` 的 `build.assetsDir`）；`/assets/` 留给运行时图片（`data/assets/`），两者不冲突

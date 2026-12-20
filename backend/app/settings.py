@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     config_path: Path = ROOT / "config" / "models.json"
     data_dir: Path = ROOT / "data"
     frontend_dist: Path = ROOT / "frontend" / "dist"
+    log_level: str = "INFO"
+    # 每个 IP 每分钟允许启动的步骤任务数；0 = 关闭限流
+    rate_limit_per_minute: int = 60
 
     @property
     def database_path(self) -> Path:

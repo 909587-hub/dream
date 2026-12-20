@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
+import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -20,10 +25,16 @@ from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.pipeline import router as pipeline_router
 from app.api.projects import router as projects_router
+from app.api.usage import router as usage_router
 from app.db import init_db, reset_db, run_migrations
 from app.errors import AppError
+from app.logging_setup import configure_logging, request_id_var
+from app.services.rate_limit import RateLimiter
 from app.settings import get_settings
 from app.workers.runner import JobRunner
+
+logger = logging.getLogger("app.http")
+_REQUEST_ID_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class SPAStaticFiles(StaticFiles):
@@ -73,6 +84,43 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         reset_db()
 
 
+def _register_request_context(app: FastAPI) -> None:
+    """给每个请求分配/透传 X-Request-ID，并输出一条结构化访问日志。"""
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next: Any) -> Response:
+        incoming = request.headers.get("x-request-id", "")
+        rid = _REQUEST_ID_RE.sub("", incoming)[:64] or uuid.uuid4().hex[:16]
+        token = request_id_var.set(rid)
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception(
+                "http_request_failed",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "durationMs": round((time.perf_counter() - start) * 1000, 1),
+                },
+            )
+            raise
+        else:
+            response.headers["X-Request-ID"] = rid
+            logger.info(
+                "http_request",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "durationMs": round((time.perf_counter() - start) * 1000, 1),
+                },
+            )
+            return response
+        finally:
+            request_id_var.reset(token)
+
+
 def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -107,17 +155,21 @@ def create_app(
     poll_interval: float = 0.5,
 ) -> FastAPI:
     settings = get_settings()
+    configure_logging(settings.log_level)
     app = FastAPI(title="AI 文章工作台", version="0.1.0", lifespan=lifespan)
     app.state.db_url = db_url
     app.state.run_migrations = run_migrations_flag
     app.state.retry_base_delay = retry_base_delay
     app.state.poll_interval = poll_interval
+    app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute)
+    _register_request_context(app)
     _register_error_handlers(app)
 
     app.include_router(health_router, prefix="/api")
     app.include_router(projects_router, prefix="/api")
     app.include_router(jobs_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api")
+    app.include_router(usage_router, prefix="/api")
 
     assets_dir = settings.data_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)

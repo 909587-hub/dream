@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -13,13 +14,15 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db, get_session
-from app.errors import BadRequestError, NotFoundError, StepUnavailableError
+from app.errors import BadRequestError, NotFoundError, RateLimitError, StepUnavailableError
 from app.models import Job, Project
 from app.schemas import StepRunRequest
 from app.services import artifacts as artifact_service
 from app.services import jobs as job_service
+from app.services.rate_limit import RateLimiter
 from app.workers.registry import get_handler
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["jobs"])
 
 # 步骤对上游产物的硬性依赖（与旧版接口的 400 提示一致）
@@ -36,6 +39,17 @@ _SSE_HEADERS = {
 }
 
 
+def _enforce_rate_limit(request: Request) -> None:
+    """按客户端 IP 限制步骤任务的启动频率（防止误点/脚本把付费模型调用打爆）。"""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if not isinstance(limiter, RateLimiter) or not limiter.enabled:
+        return
+    client = request.client.host if request.client else "unknown"
+    if not limiter.allow(f"steps:{client}"):
+        logger.warning("rate_limited", extra={"client": client, "path": request.url.path})
+        raise RateLimitError()
+
+
 @router.post("/projects/{project_id}/steps/{step}", status_code=202)
 async def run_step(
     project_id: str,
@@ -43,6 +57,7 @@ async def run_step(
     request: Request,
     body: StepRunRequest | None = None,
     session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(_enforce_rate_limit),
 ) -> JSONResponse:
     if step not in artifact_service.STEPS:
         raise NotFoundError(f"未知步骤 {step}")

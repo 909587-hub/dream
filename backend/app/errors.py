@@ -41,6 +41,11 @@ class ConflictError(AppError):
         super().__init__(code, message, 409, details)
 
 
+class RateLimitError(AppError):
+    def __init__(self, message: str = "请求过于频繁，请稍后再试") -> None:
+        super().__init__("rate_limited", message, 429)
+
+
 class StepUnavailableError(AppError):
     def __init__(self, step: str) -> None:
         super().__init__("step_unavailable", f"步骤 {step} 暂不可用", 501)

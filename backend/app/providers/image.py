@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.model_config import resolve_role
+from app.services import usage as usage_service
 from app.settings import get_settings
 
 UA = (
@@ -79,6 +80,11 @@ async def generate_image(
     first = items[0] if items and isinstance(items[0], dict) else None
     if not first or not first.get("url"):
         raise ImageError("图片接口未返回 URL")
+
+    input_tokens, output_tokens = usage_service.parse_usage(data.get("usage"))
+    usage_service.record(
+        "image", r.provider_name, r.model, input_tokens=input_tokens, output_tokens=output_tokens
+    )
 
     return {
         "url": str(first["url"]),

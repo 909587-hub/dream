@@ -22,11 +22,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models import Job, iso, utcnow
 from app.services import artifacts as artifact_service
 from app.services import jobs as job_service
+from app.services import usage as usage_service
 from app.workers.context import JobContext
 from app.workers.errors import RetryableError
 from app.workers.registry import get_handler
 
 logger = logging.getLogger(__name__)
+
+
+def _duration_ms(started: Any, finished: Any) -> int | None:
+    if started is None or finished is None:
+        return None
+    return int((finished - started).total_seconds() * 1000)
 
 
 class JobRunner:
@@ -153,22 +160,45 @@ class JobRunner:
             emit_fn=lambda event, payload: self._emit(job_id, event, payload),
         )
 
-        try:
-            result = await handler(ctx)
-        except asyncio.CancelledError:
-            if self._stopping:
-                await self._finish_failed(job_id, "服务停止，任务中断")
-            else:
-                await self._finish_canceled(job_id)
-            return
-        except RetryableError as e:
-            await self._handle_retry(job_id, str(e) or "临时错误")
-            return
-        except Exception as e:  # noqa: BLE001
-            logger.exception("job %s failed", job_id)
-            await self._finish_failed(job_id, str(e) or type(e).__name__)
-            return
+        logger.info("job_started", extra={"jobId": job_id, "projectId": project_id, "step": step})
+        with usage_service.collect_usage() as records:
+            try:
+                result = await handler(ctx)
+            except asyncio.CancelledError:
+                await self._persist_usage(project_id, job_id, records)
+                if self._stopping:
+                    await self._finish_failed(job_id, "服务停止，任务中断")
+                else:
+                    await self._finish_canceled(job_id)
+                return
+            except RetryableError as e:
+                await self._persist_usage(project_id, job_id, records)
+                await self._handle_retry(job_id, str(e) or "临时错误")
+                return
+            except Exception as e:  # noqa: BLE001
+                logger.exception(
+                    "job_crashed",
+                    extra={"jobId": job_id, "projectId": project_id, "step": step},
+                )
+                await self._persist_usage(project_id, job_id, records)
+                await self._finish_failed(job_id, str(e) or type(e).__name__)
+                return
+        await self._persist_usage(project_id, job_id, records)
         await self._finish_succeeded(job_id, result)
+
+    async def _persist_usage(
+        self, project_id: str, job_id: str, records: list[usage_service.UsageRecord]
+    ) -> None:
+        """把本次执行（含失败/取消）已经产生的模型调用用量落库；写失败不影响任务结果。"""
+        if not records:
+            return
+        try:
+            async with self._session_factory() as session:
+                await usage_service.save_usage(
+                    session, project_id=project_id, job_id=job_id, records=records
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("usage_persist_failed", extra={"jobId": job_id})
 
     async def _emit(self, job_id: str, event: str, payload: dict[str, Any]) -> None:
         async with self._session_factory() as session:
@@ -199,6 +229,15 @@ class JobRunner:
                     "done",
                     {"job_id": job_id, "status": "succeeded", "result": job.result},
                 )
+                logger.info(
+                    "job_succeeded",
+                    extra={
+                        "jobId": job_id,
+                        "projectId": job.project_id,
+                        "step": job.step,
+                        "durationMs": _duration_ms(job.started_at, job.finished_at),
+                    },
+                )
         finally:
             self.signal(job_id)
 
@@ -218,6 +257,16 @@ class JobRunner:
                     "error",
                     {"job_id": job_id, "status": "failed", "error": message},
                 )
+                logger.warning(
+                    "job_failed",
+                    extra={
+                        "jobId": job_id,
+                        "projectId": job.project_id,
+                        "step": job.step,
+                        "error": message,
+                        "durationMs": _duration_ms(job.started_at, job.finished_at),
+                    },
+                )
         finally:
             self.signal(job_id)
 
@@ -235,6 +284,15 @@ class JobRunner:
                     job_id,
                     "canceled",
                     {"job_id": job_id, "status": "canceled"},
+                )
+                logger.info(
+                    "job_canceled",
+                    extra={
+                        "jobId": job_id,
+                        "projectId": job.project_id,
+                        "step": job.step,
+                        "durationMs": _duration_ms(job.started_at, job.finished_at),
+                    },
                 )
         finally:
             self.signal(job_id)

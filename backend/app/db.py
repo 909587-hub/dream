@@ -77,6 +77,7 @@ def run_migrations(url: str | None = None) -> None:
             Path(raw).parent.mkdir(parents=True, exist_ok=True)
 
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.attributes["configure_logger"] = False
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     cfg.set_main_option("sqlalchemy.url", target_url.replace("%", "%%"))
     command.upgrade(cfg, "head")

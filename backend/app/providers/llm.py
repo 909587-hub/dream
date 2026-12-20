@@ -23,6 +23,7 @@ from pydantic import BaseModel, ValidationError
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.model_config import ResolvedRole, resolve_role
+from app.services import usage as usage_service
 
 TIMEOUT_S = 300.0
 MAX_ATTEMPTS = 3
@@ -105,16 +106,28 @@ async def complete(
     images = images or []
     try:
         if r.provider_kind == "anthropic":
-            return await _anthropic_call(r, system=system, prompt=prompt, images=images)
-        if r.api == "responses":
-            return await _responses_call(r, system=system, prompt=prompt)
-        return await _chat_call(r, system=system, prompt=prompt, images=images, json_mode=json_mode)
+            comp = await _anthropic_call(r, system=system, prompt=prompt, images=images)
+        elif r.api == "responses":
+            comp = await _responses_call(r, system=system, prompt=prompt)
+        else:
+            comp = await _chat_call(
+                r, system=system, prompt=prompt, images=images, json_mode=json_mode
+            )
     except LLMError:
         raise
     except httpx.TimeoutException as e:
         raise LLMError("模型调用超时") from e
     except httpx.HTTPError as e:
         raise LLMError(f"模型调用失败：{e}") from e
+    input_tokens, output_tokens = usage_service.parse_usage(comp.raw.get("usage"))
+    usage_service.record(
+        role_name,
+        r.provider_name,
+        r.model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    return comp
 
 
 # ---------- OpenAI 兼容 /chat/completions ----------

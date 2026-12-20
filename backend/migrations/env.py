@@ -16,8 +16,10 @@ from app.settings import get_settings
 
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# 应用内启动时（app.db.run_migrations）已配置好 JSON 日志，不要再被 alembic 的 fileConfig 覆盖；
+# 直接跑 `alembic` 命令行时照常按 alembic.ini 配置日志
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

@@ -44,6 +44,17 @@ docker compose up --build         # → http://127.0.0.1:8001/
 
 镜像分两阶段构建（Node 构建前端 → Python 运行后端），`./data` 挂载为数据卷，`./config/models.json` 只读挂载，换模型不用重新构建。
 
+### 环境变量
+
+`.env`（参考 `.env.example`，已在 `.gitignore` 中）里各角色的 API Key 之外，还有几个可选开关：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `API_PORT` | `8001` | FastAPI 监听端口 |
+| `LOG_LEVEL` | `INFO` | 应用日志级别（JSON 行格式，见下） |
+| `RATE_LIMIT_PER_MINUTE` | `60` | 每个 IP 每分钟允许启动的步骤任务数，`0` 关闭限流，超限返回 429 `rate_limited` |
+| `DATA_DIR` | `<repo>/data` | SQLite 与生成图片的目录 |
+
 ### 导入旧版数据
 
 旧版 Node 实现的 `data/projects/*.json` 可以导入 SQLite（默认跳过已存在的项目）：
@@ -92,6 +103,12 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 每一步的产物都落在 SQLite（`artifacts` 表，保留版本），刷新页面、重启服务都不丢，也可以单独重做某一步 —— 重做上游会自动清掉下游失效的产物（排版不清封面；换配图只清排版）。
 
 长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。
+
+## 可观测与运维
+
+- **结构化日志**：应用日志是每行一个 JSON（`ts` / `level` / `logger` / `message` / `requestId` + 任务字段 `jobId`、`projectId`、`step`、`durationMs` 等）。每个 HTTP 请求读入或生成 `X-Request-ID` 并回写响应头，日志里用同一个 `requestId` 串联；任务 runner 记录 `job_started` / `job_succeeded` / `job_failed` / `job_canceled` / `job_crashed`。
+- **用量统计**：每次成功的模型调用（三种文本协议 + 图片生成）按 role / provider / model 记录 token 用量到 `usage` 表，失败或取消的任务也会把已产生的调用记下来。`GET /api/projects/{id}/usage` 返回按角色汇总（`calls`、`inputTokens`、`outputTokens`、`costUsd`；`costUsd` 暂记 0，未内置价目表）。
+- **限流**：步骤任务创建接口按客户端 IP 做滑动窗口限流（默认 60 次/分钟，`RATE_LIMIT_PER_MINUTE=0` 关闭），防止误点或脚本把付费调用打爆；单进程内存实现，多 worker 时需换共享存储。
 
 ## 配图：优先真实原图
 
@@ -166,6 +183,7 @@ server/  web/               旧版 Node 实现（迁移前的参考实现，已�
 ```bash
 # 后端
 cd backend
+.venv/bin/pip install -r requirements-dev.lock   # 或 pip install -e ".[dev]"
 .venv/bin/pytest                 # 全部单测 + 接口测试（不访问外部网络）
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
@@ -177,6 +195,8 @@ npm run typecheck                # vue-tsc
 npm test                         # Vitest（只跑 src/ 下的用例）
 npm run test:e2e                 # 先 vite build，再用 Playwright 跑主流程
 ```
+
+依赖用锁文件固定版本：`backend/requirements.lock`（运行时，镜像用）、`backend/requirements-dev.lock`（运行时 + 测试/检查工具，开发与 CI 用）、`frontend/package-lock.json`。`.github/workflows/ci.yml` 在每次 push 到 `main` 和 PR 时跑三组任务：后端（ruff / ruff format / pyright / pytest）、前端（vue-tsc / Vitest / Playwright）、镜像构建（`docker build`，不推送）。
 
 E2E 不碰 `data/`、不花钱：`e2e/server.sh` 用临时 `DATA_DIR` 和端口 8011 启动 `backend/tests/e2e_app.py`，复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把调用外部模型与搜索的函数换成确定性假数据。
 
