@@ -1,0 +1,393 @@
+{
+  "layout": {
+    "rich": {
+      "input": {
+        "article": {
+          "title": "测试标题",
+          "subtitle": "副标题一句话",
+          "words": 320,
+          "sections": [
+            {
+              "id": "s1",
+              "heading": "第一节",
+              "markdown": "## 第一节\n\n首段内容 [0]，还有**加粗**和*斜体*与`代码`以及[链接](https://x.test/p)。\n\n- 要点一\n- 要点二\n\n> 引用一句 [1]\n\n第二段 ![外链图](https://x.test/i.jpg)",
+              "sourceIndexes": [
+                0
+              ]
+            },
+            {
+              "id": "s2",
+              "heading": "第二节",
+              "markdown": "## 第二节\n\n只有一段，引用 [5] 越界忽略。\n\n1. 第一步\n2. 第二步",
+              "sourceIndexes": [
+                1
+              ]
+            }
+          ]
+        },
+        "illustrations": {
+          "sections": [
+            {
+              "sectionId": "s1",
+              "chosenId": "i1",
+              "candidates": [
+                {
+                  "id": "i1",
+                  "kind": "original",
+                  "imageUrl": "https://x.test/a.jpg",
+                  "caption": "图注一",
+                  "credit": {
+                    "text": "图片来源：X —《标题》",
+                    "url": "https://x.test/p"
+                  }
+                },
+                {
+                  "id": "i2",
+                  "kind": "original",
+                  "imageUrl": "https://x.test/b.jpg",
+                  "caption": "未选",
+                  "credit": {
+                    "text": "c",
+                    "url": ""
+                  }
+                }
+              ]
+            },
+            {
+              "sectionId": "s2",
+              "chosenId": "i3",
+              "candidates": [
+                {
+                  "id": "i3",
+                  "kind": "generated",
+                  "imageUrl": "/assets/gen.jpg",
+                  "caption": "示意图：第二节",
+                  "credit": {
+                    "text": "示意图由 m 生成，非真实照片",
+                    "url": ""
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "research": {
+          "sources": [
+            {
+              "title": "来源甲",
+              "url": "https://x.test/p",
+              "site": "x.test",
+              "date": "2026-01-01"
+            },
+            {
+              "title": "来源乙",
+              "url": "https://x.test/q",
+              "site": "q.test",
+              "date": ""
+            },
+            {
+              "title": "来源丙未用",
+              "url": "https://x.test/r",
+              "site": "r.test",
+              "date": ""
+            }
+          ]
+        },
+        "cover": {
+          "imageUrl": "/assets/cover.jpg"
+        },
+        "options": {
+          "theme": "paper",
+          "showCredits": true,
+          "showSources": true,
+          "insertAt": "after-first-paragraph"
+        }
+      },
+      "expected": {
+        "theme": "paper",
+        "markdown": "![封面](/assets/cover.jpg)\n\n# 测试标题\n\n> 副标题一句话\n\n## 第一节\n\n首段内容 [0]，还有**加粗**和*斜体*与`代码`以及[链接](https://x.test/p)。\n\n![图注一](https://x.test/a.jpg)\n*图注一 · 图片来源：X —《标题》*\n\n- 要点一\n- 要点二\n\n> 引用一句 [1]\n\n第二段 ![外链图](https://x.test/i.jpg)\n\n## 第二节\n\n只有一段，引用 [5] 越界忽略。\n\n![示意图：第二节](/assets/gen.jpg)\n*示意图：第二节 · 示意图由 m 生成，非真实照片*\n\n1. 第一步\n2. 第二步\n\n## 参考资料\n\n1. [来源甲](https://x.test/p) — x.test，2026-01-01\n\n2. [来源乙](https://x.test/q) — q.test",
+        "html": "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>测试标题</title>\n<style>\n  :root{--bg:#faf7f0;--fg:#2b2520;--ac:#9a6a3a;--sub:#857b6d}\n  *{box-sizing:border-box}\n  body{margin:0;background:var(--bg);color:var(--fg);\n    font:17px/1.9 \"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",system-ui,sans-serif;\n    -webkit-font-smoothing:antialiased}\n  .wrap{max-width:720px;margin:0 auto;padding:48px 20px 96px}\n  .hd{margin-bottom:40px}\n  .cover{width:100%;border-radius:12px;margin-bottom:28px;display:block}\n  h1{font-size:34px;line-height:1.35;margin:0 0 12px;letter-spacing:-.01em}\n  .sub{font-size:19px;color:var(--sub);margin:0 0 14px;line-height:1.6}\n  .meta{font-size:13px;color:var(--sub);margin:0;padding-bottom:20px;border-bottom:1px solid color-mix(in srgb,var(--sub) 25%,transparent)}\n  h2{font-size:23px;margin:44px 0 16px;padding-left:12px;border-left:4px solid var(--ac);line-height:1.4}\n  h3{font-size:19px;margin:32px 0 12px}\n  p{margin:0 0 20px;text-align:justify}\n  strong{font-weight:600;color:var(--ac)}\n  a{color:var(--ac);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--ac) 35%,transparent)}\n  blockquote{margin:24px 0;padding:14px 18px;border-left:3px solid var(--ac);\n    background:color-mix(in srgb,var(--ac) 7%,transparent);border-radius:0 8px 8px 0;color:var(--sub)}\n  ul,ol{padding-left:22px;margin:0 0 20px}\n  li{margin:8px 0}\n  code{background:color-mix(in srgb,var(--sub) 15%,transparent);padding:2px 6px;border-radius:4px;font-size:.9em}\n  figure{margin:28px 0}\n  figure img{width:100%;border-radius:10px;display:block}\n  figcaption{font-size:13px;color:var(--sub);margin-top:10px;line-height:1.6;text-align:center}\n  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;margin-right:7px;vertical-align:1px}\n  .tag.org{background:color-mix(in srgb,var(--ac) 16%,transparent);color:var(--ac)}\n  .tag.gen{background:color-mix(in srgb,var(--sub) 20%,transparent);color:var(--sub)}\n  .credit{color:var(--sub);border:0}\n  .refs{font-size:14px;color:var(--sub)}\n  .refs li{margin:10px 0}\n  .refs .src{opacity:.75}\n  .refs .idx{opacity:.5;font-size:12px}\n</style></head>\n<body><article class=\"wrap\">\n<header class=\"hd\">\n<img class=\"cover\" src=\"/assets/cover.jpg\" alt=\"封面\">\n<h1>测试标题</h1>\n<p class=\"sub\">副标题一句话</p>\n<p class=\"meta\">2 节 · 约 320 字 · 3 条参考资料</p>\n</header>\n<h2>第一节</h2>\n<p>首段内容 [0]，还有<strong>加粗</strong>和<em>斜体</em>与<code>代码</code>以及<a href=\"https://x.test/p\" target=\"_blank\" rel=\"noreferrer\">链接</a>。</p>\n<figure><img src=\"https://x.test/a.jpg\" alt=\"图注一\" loading=\"lazy\"><figcaption><span class=\"tag org\">原图</span>图注一 <a class=\"credit\" href=\"https://x.test/p\" target=\"_blank\" rel=\"noreferrer\">图片来源：X —《标题》</a></figcaption></figure>\n<ul><li>要点一</li><li>要点二</li></ul>\n<blockquote>引用一句 [1]</blockquote>\n<p>第二段 <img src=\"https://x.test/i.jpg\" alt=\"外链图\" loading=\"lazy\"></p>\n<h2>第二节</h2>\n<p>只有一段，引用 [5] 越界忽略。</p>\n<figure><img src=\"/assets/gen.jpg\" alt=\"示意图：第二节\" loading=\"lazy\"><figcaption><span class=\"tag gen\">AI 示意图</span>示意图：第二节 <span class=\"credit\">示意图由 m 生成，非真实照片</span></figcaption></figure>\n<ol><li>第一步</li><li>第二步</li></ol>\n<h2>参考资料</h2><ol class=\"refs\">\n<li><a href=\"https://x.test/p\" target=\"_blank\" rel=\"noreferrer\">来源甲</a> <span class=\"src\">x.test，2026-01-01</span> <span class=\"idx\">[0]</span></li>\n<li><a href=\"https://x.test/q\" target=\"_blank\" rel=\"noreferrer\">来源乙</a> <span class=\"src\">q.test</span> <span class=\"idx\">[1]</span></li>\n</ol>\n</article></body></html>",
+        "imageCount": 2,
+        "words": 320
+      }
+    },
+    "minimal": {
+      "input": {
+        "article": {
+          "title": "<script>alert(\"x\")</script>",
+          "subtitle": "",
+          "words": 12,
+          "sections": [
+            {
+              "id": "s1",
+              "heading": "h",
+              "markdown": "## h\n\n内容 <b>&</b>",
+              "sourceIndexes": []
+            }
+          ]
+        },
+        "illustrations": null,
+        "research": null,
+        "cover": null,
+        "options": {
+          "showSources": false
+        }
+      },
+      "expected": {
+        "theme": "clean",
+        "markdown": "# <script>alert(\"x\")</script>\n\n## h\n\n内容 <b>&</b>",
+        "html": "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</title>\n<style>\n  :root{--bg:#ffffff;--fg:#1a1a1a;--ac:#2563eb;--sub:#6b7280}\n  *{box-sizing:border-box}\n  body{margin:0;background:var(--bg);color:var(--fg);\n    font:17px/1.9 \"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",system-ui,sans-serif;\n    -webkit-font-smoothing:antialiased}\n  .wrap{max-width:720px;margin:0 auto;padding:48px 20px 96px}\n  .hd{margin-bottom:40px}\n  .cover{width:100%;border-radius:12px;margin-bottom:28px;display:block}\n  h1{font-size:34px;line-height:1.35;margin:0 0 12px;letter-spacing:-.01em}\n  .sub{font-size:19px;color:var(--sub);margin:0 0 14px;line-height:1.6}\n  .meta{font-size:13px;color:var(--sub);margin:0;padding-bottom:20px;border-bottom:1px solid color-mix(in srgb,var(--sub) 25%,transparent)}\n  h2{font-size:23px;margin:44px 0 16px;padding-left:12px;border-left:4px solid var(--ac);line-height:1.4}\n  h3{font-size:19px;margin:32px 0 12px}\n  p{margin:0 0 20px;text-align:justify}\n  strong{font-weight:600;color:var(--ac)}\n  a{color:var(--ac);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--ac) 35%,transparent)}\n  blockquote{margin:24px 0;padding:14px 18px;border-left:3px solid var(--ac);\n    background:color-mix(in srgb,var(--ac) 7%,transparent);border-radius:0 8px 8px 0;color:var(--sub)}\n  ul,ol{padding-left:22px;margin:0 0 20px}\n  li{margin:8px 0}\n  code{background:color-mix(in srgb,var(--sub) 15%,transparent);padding:2px 6px;border-radius:4px;font-size:.9em}\n  figure{margin:28px 0}\n  figure img{width:100%;border-radius:10px;display:block}\n  figcaption{font-size:13px;color:var(--sub);margin-top:10px;line-height:1.6;text-align:center}\n  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;margin-right:7px;vertical-align:1px}\n  .tag.org{background:color-mix(in srgb,var(--ac) 16%,transparent);color:var(--ac)}\n  .tag.gen{background:color-mix(in srgb,var(--sub) 20%,transparent);color:var(--sub)}\n  .credit{color:var(--sub);border:0}\n  .refs{font-size:14px;color:var(--sub)}\n  .refs li{margin:10px 0}\n  .refs .src{opacity:.75}\n  .refs .idx{opacity:.5;font-size:12px}\n</style></head>\n<body><article class=\"wrap\">\n<header class=\"hd\">\n<h1>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</h1>\n<p class=\"meta\">1 节 · 约 12 字</p>\n</header>\n<h2>h</h2>\n<p>内容 &lt;b&gt;&amp;&lt;/b&gt;</p>\n</article></body></html>",
+        "imageCount": 0,
+        "words": 12
+      }
+    },
+    "noCredits": {
+      "input": {
+        "article": {
+          "title": "测试标题",
+          "subtitle": "副标题一句话",
+          "words": 320,
+          "sections": [
+            {
+              "id": "s1",
+              "heading": "第一节",
+              "markdown": "## 第一节\n\n首段内容 [0]，还有**加粗**和*斜体*与`代码`以及[链接](https://x.test/p)。\n\n- 要点一\n- 要点二\n\n> 引用一句 [1]\n\n第二段 ![外链图](https://x.test/i.jpg)",
+              "sourceIndexes": [
+                0
+              ]
+            },
+            {
+              "id": "s2",
+              "heading": "第二节",
+              "markdown": "## 第二节\n\n只有一段，引用 [5] 越界忽略。\n\n1. 第一步\n2. 第二步",
+              "sourceIndexes": [
+                1
+              ]
+            }
+          ]
+        },
+        "illustrations": {
+          "sections": [
+            {
+              "sectionId": "s1",
+              "chosenId": "i1",
+              "candidates": [
+                {
+                  "id": "i1",
+                  "kind": "original",
+                  "imageUrl": "https://x.test/a.jpg",
+                  "caption": "图注一",
+                  "credit": {
+                    "text": "图片来源：X —《标题》",
+                    "url": "https://x.test/p"
+                  }
+                },
+                {
+                  "id": "i2",
+                  "kind": "original",
+                  "imageUrl": "https://x.test/b.jpg",
+                  "caption": "未选",
+                  "credit": {
+                    "text": "c",
+                    "url": ""
+                  }
+                }
+              ]
+            },
+            {
+              "sectionId": "s2",
+              "chosenId": "i3",
+              "candidates": [
+                {
+                  "id": "i3",
+                  "kind": "generated",
+                  "imageUrl": "/assets/gen.jpg",
+                  "caption": "示意图：第二节",
+                  "credit": {
+                    "text": "示意图由 m 生成，非真实照片",
+                    "url": ""
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "research": {
+          "sources": [
+            {
+              "title": "来源甲",
+              "url": "https://x.test/p",
+              "site": "x.test",
+              "date": "2026-01-01"
+            },
+            {
+              "title": "来源乙",
+              "url": "https://x.test/q",
+              "site": "q.test",
+              "date": ""
+            },
+            {
+              "title": "来源丙未用",
+              "url": "https://x.test/r",
+              "site": "r.test",
+              "date": ""
+            }
+          ]
+        },
+        "cover": {
+          "imageUrl": "/assets/cover.jpg"
+        },
+        "options": {
+          "theme": "night",
+          "showCredits": false,
+          "insertAt": "after-heading"
+        }
+      },
+      "expected": {
+        "theme": "night",
+        "markdown": "![封面](/assets/cover.jpg)\n\n# 测试标题\n\n> 副标题一句话\n\n## 第一节\n\n![图注一](https://x.test/a.jpg)\n*图注一*\n\n首段内容 [0]，还有**加粗**和*斜体*与`代码`以及[链接](https://x.test/p)。\n\n- 要点一\n- 要点二\n\n> 引用一句 [1]\n\n第二段 ![外链图](https://x.test/i.jpg)\n\n## 第二节\n\n![示意图：第二节](/assets/gen.jpg)\n*示意图：第二节*\n\n只有一段，引用 [5] 越界忽略。\n\n1. 第一步\n2. 第二步\n\n## 参考资料\n\n1. [来源甲](https://x.test/p) — x.test，2026-01-01\n\n2. [来源乙](https://x.test/q) — q.test",
+        "html": "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>测试标题</title>\n<style>\n  :root{--bg:#15171c;--fg:#e6e8ec;--ac:#60a5fa;--sub:#8b93a1}\n  *{box-sizing:border-box}\n  body{margin:0;background:var(--bg);color:var(--fg);\n    font:17px/1.9 \"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",system-ui,sans-serif;\n    -webkit-font-smoothing:antialiased}\n  .wrap{max-width:720px;margin:0 auto;padding:48px 20px 96px}\n  .hd{margin-bottom:40px}\n  .cover{width:100%;border-radius:12px;margin-bottom:28px;display:block}\n  h1{font-size:34px;line-height:1.35;margin:0 0 12px;letter-spacing:-.01em}\n  .sub{font-size:19px;color:var(--sub);margin:0 0 14px;line-height:1.6}\n  .meta{font-size:13px;color:var(--sub);margin:0;padding-bottom:20px;border-bottom:1px solid color-mix(in srgb,var(--sub) 25%,transparent)}\n  h2{font-size:23px;margin:44px 0 16px;padding-left:12px;border-left:4px solid var(--ac);line-height:1.4}\n  h3{font-size:19px;margin:32px 0 12px}\n  p{margin:0 0 20px;text-align:justify}\n  strong{font-weight:600;color:var(--ac)}\n  a{color:var(--ac);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--ac) 35%,transparent)}\n  blockquote{margin:24px 0;padding:14px 18px;border-left:3px solid var(--ac);\n    background:color-mix(in srgb,var(--ac) 7%,transparent);border-radius:0 8px 8px 0;color:var(--sub)}\n  ul,ol{padding-left:22px;margin:0 0 20px}\n  li{margin:8px 0}\n  code{background:color-mix(in srgb,var(--sub) 15%,transparent);padding:2px 6px;border-radius:4px;font-size:.9em}\n  figure{margin:28px 0}\n  figure img{width:100%;border-radius:10px;display:block}\n  figcaption{font-size:13px;color:var(--sub);margin-top:10px;line-height:1.6;text-align:center}\n  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;margin-right:7px;vertical-align:1px}\n  .tag.org{background:color-mix(in srgb,var(--ac) 16%,transparent);color:var(--ac)}\n  .tag.gen{background:color-mix(in srgb,var(--sub) 20%,transparent);color:var(--sub)}\n  .credit{color:var(--sub);border:0}\n  .refs{font-size:14px;color:var(--sub)}\n  .refs li{margin:10px 0}\n  .refs .src{opacity:.75}\n  .refs .idx{opacity:.5;font-size:12px}\n</style></head>\n<body><article class=\"wrap\">\n<header class=\"hd\">\n<img class=\"cover\" src=\"/assets/cover.jpg\" alt=\"封面\">\n<h1>测试标题</h1>\n<p class=\"sub\">副标题一句话</p>\n<p class=\"meta\">2 节 · 约 320 字 · 3 条参考资料</p>\n</header>\n<h2>第一节</h2>\n<figure><img src=\"https://x.test/a.jpg\" alt=\"图注一\" loading=\"lazy\"><figcaption><span class=\"tag org\">原图</span>图注一</figcaption></figure>\n<p>首段内容 [0]，还有<strong>加粗</strong>和<em>斜体</em>与<code>代码</code>以及<a href=\"https://x.test/p\" target=\"_blank\" rel=\"noreferrer\">链接</a>。</p>\n<ul><li>要点一</li><li>要点二</li></ul>\n<blockquote>引用一句 [1]</blockquote>\n<p>第二段 <img src=\"https://x.test/i.jpg\" alt=\"外链图\" loading=\"lazy\"></p>\n<h2>第二节</h2>\n<figure><img src=\"/assets/gen.jpg\" alt=\"示意图：第二节\" loading=\"lazy\"><figcaption><span class=\"tag gen\">AI 示意图</span>示意图：第二节</figcaption></figure>\n<p>只有一段，引用 [5] 越界忽略。</p>\n<ol><li>第一步</li><li>第二步</li></ol>\n<h2>参考资料</h2><ol class=\"refs\">\n<li><a href=\"https://x.test/p\" target=\"_blank\" rel=\"noreferrer\">来源甲</a> <span class=\"src\">x.test，2026-01-01</span> <span class=\"idx\">[0]</span></li>\n<li><a href=\"https://x.test/q\" target=\"_blank\" rel=\"noreferrer\">来源乙</a> <span class=\"src\">q.test</span> <span class=\"idx\">[1]</span></li>\n</ol>\n</article></body></html>",
+        "imageCount": 2,
+        "words": 320
+      }
+    }
+  },
+  "normalize_outline": {
+    "input": {
+      "title": "  测试标题  ",
+      "subtitle": " 副标题 ",
+      "sections": [
+        {
+          "heading": " 第一节 ",
+          "summary": " 摘要 ",
+          "points": "要点一\n要点二",
+          "sourceIndexes": [
+            "0",
+            "2",
+            "x",
+            " 3 "
+          ],
+          "imageHint": " 图 ",
+          "wordBudget": "300"
+        },
+        {
+          "heading": "   "
+        },
+        {
+          "id": "custom",
+          "heading": "第二节",
+          "points": [
+            " a ",
+            "",
+            "b"
+          ],
+          "sourceIndexes": [
+            1
+          ],
+          "wordBudget": 0
+        }
+      ]
+    },
+    "expected": {
+      "title": "测试标题",
+      "subtitle": "副标题",
+      "angle": "",
+      "audience": "",
+      "tone": "",
+      "targetWords": 700,
+      "sections": [
+        {
+          "id": "s1",
+          "heading": "第一节",
+          "summary": "摘要",
+          "points": [
+            "要点一",
+            "要点二"
+          ],
+          "sourceIndexes": [
+            0,
+            2,
+            3
+          ],
+          "imageHint": "图",
+          "wordBudget": 300
+        },
+        {
+          "id": "custom",
+          "heading": "第二节",
+          "summary": "",
+          "points": [
+            "a",
+            "b"
+          ],
+          "sourceIndexes": [
+            1
+          ],
+          "imageHint": "",
+          "wordBudget": 400
+        }
+      ]
+    }
+  },
+  "count_words": [
+    {
+      "input": "你好世界 hello world",
+      "expected": 6
+    },
+    {
+      "input": "## 标题\n\n正文**加粗** [1]",
+      "expected": 6
+    },
+    {
+      "input": "",
+      "expected": 0
+    },
+    {
+      "input": "abc123 def",
+      "expected": 2
+    },
+    {
+      "input": "Hello-World (test)",
+      "expected": 3
+    }
+  ],
+  "image_size": [
+    {
+      "name": "png",
+      "hex": "89504e4700000000000000000000000000000500000002d00000000000000000",
+      "expected": {
+        "width": 1280,
+        "height": 720
+      }
+    },
+    {
+      "name": "gif",
+      "hex": "47494638396120035802000000000000",
+      "expected": {
+        "width": 800,
+        "height": 600
+      }
+    },
+    {
+      "name": "jpeg",
+      "hex": "ffd8ffc00011080438078000000000000000000000000000",
+      "expected": {
+        "height": 1080,
+        "width": 1920
+      }
+    },
+    {
+      "name": "webp",
+      "hex": "524946460000000057454250565038580000000000000000ff0400cf020000000000000000000000",
+      "expected": {
+        "width": 1280,
+        "height": 720
+      }
+    },
+    {
+      "name": "junk",
+      "hex": "6e6f7420616e20696d616765",
+      "expected": null
+    }
+  ]
+}

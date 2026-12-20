@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useProjectsStore } from '../stores/projects'
+import { useUiStore } from '../stores/ui'
+
+const ui = useUiStore()
+const projects = useProjectsStore()
+const router = useRouter()
+
+const topic = ref('')
+const notes = ref('')
+const words = ref(2000)
+const style = ref('专业、克制、有信息密度')
+const extra = ref('')
+const topicInput = ref<HTMLInputElement | null>(null)
+const creating = ref(false)
+
+watch(
+  () => ui.newTopicOpen,
+  async (open) => {
+    if (!open) return
+    await nextTick()
+    topicInput.value?.focus()
+  },
+)
+
+async function create(): Promise<void> {
+  const t = topic.value.trim()
+  if (!t) {
+    ui.notify('请先填写选题', true)
+    return
+  }
+  if (creating.value) return
+  creating.value = true
+  try {
+    const project = await projects.create({
+      topic: t,
+      notes: notes.value,
+      requirements: {
+        words: Number(words.value) || 2000,
+        style: style.value || '专业、克制、有信息密度',
+        extra: extra.value,
+      },
+    })
+    ui.closeNewTopic()
+    topic.value = ''
+    notes.value = ''
+    extra.value = ''
+    await router.push({ name: 'workbench', params: { id: project.id } })
+  } catch (e) {
+    ui.notify(e instanceof Error ? e.message : String(e), true)
+  } finally {
+    creating.value = false
+  }
+}
+</script>
+
+<template>
+  <div
+    v-if="ui.newTopicOpen"
+    class="modal"
+    data-testid="new-topic-modal"
+    @click.self="ui.closeNewTopic()"
+  >
+    <div class="sheet">
+      <h3>新建选题</h3>
+      <p class="desc">先定下选题和基本要求，之后每一步都可以回来修改。</p>
+      <label>选题 <span class="req">*</span></label>
+      <input
+        ref="topicInput"
+        v-model="topic"
+        data-testid="topic-input"
+        placeholder="例如：国产大模型价格战背后的算力账"
+        @keydown.enter.prevent="create"
+      />
+      <label>补充要求</label>
+      <textarea
+        v-model="notes"
+        data-testid="notes-input"
+        rows="3"
+        placeholder="想强调的角度、必须覆盖的内容、不要写的内容…"
+      ></textarea>
+      <div class="row">
+        <div>
+          <label>目标字数</label>
+          <input v-model.number="words" data-testid="words-input" type="number" min="500" step="100" />
+        </div>
+        <div class="grow">
+          <label>语言风格</label>
+          <input v-model="style" />
+        </div>
+      </div>
+      <label>额外偏好（可选）</label>
+      <input v-model="extra" placeholder="例如：多用短句，避免形容词堆砌" />
+      <div class="sheet-acts">
+        <button class="btn" data-testid="cancel-topic" @click="ui.closeNewTopic()">取消</button>
+        <button class="btn primary" data-testid="create-project" :disabled="creating" @click="create">
+          创建并开始
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

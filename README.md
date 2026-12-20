@@ -6,23 +6,59 @@
 选题 → ① 搜集资料 → ② 生成大纲（可编辑） → ③ 撰写正文 → ④ 章节配图 → ⑤ 排版 → ⑥ 封面
 ```
 
-零运行时依赖，只需 Node 20+。
+后端 **Python 3.12 + FastAPI + SQLAlchemy + SQLite**，前端 **Vue 3 + TypeScript + Vite + Pinia**。单人本地工具：只绑定 `127.0.0.1`、不做登录，数据落在本机 `data/`。
 
 ## 快速开始
 
+### 本地开发
+
 ```bash
-cp .env.example .env     # 填入 API Key
-npm start                # → http://localhost:5173
-npm run check            # 自检：不花钱不出图，只验配置和纯函数
+# 后端
+cd backend
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+cp ../.env.example ../.env        # 填入 API Key
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001
+# 启动时自动执行 Alembic 迁移，并启动任务 worker
+
+# 前端（另开一个终端）
+cd frontend
+npm install
+npm run dev                       # → http://localhost:5174，/api 与 /assets 代理到 8001
+```
+
+### 构建后单进程运行
+
+```bash
+cd frontend && npm run build      # 产物在 frontend/dist（脚本与样式在 /static/）
+cd ../backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001
+# → http://127.0.0.1:8001/ 直接打开工作台；/projects/:id、/settings 由后端回退到 index.html
+```
+
+### Docker
+
+```bash
+cp .env.example .env              # 填入 API Key
+docker compose up --build         # → http://127.0.0.1:8001/
+```
+
+镜像分两阶段构建（Node 构建前端 → Python 运行后端），`./data` 挂载为数据卷，`./config/models.json` 只读挂载，换模型不用重新构建。
+
+### 导入旧版数据
+
+旧版 Node 实现的 `data/projects/*.json` 可以导入 SQLite（默认跳过已存在的项目）：
+
+```bash
+backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwrite]
 ```
 
 ## 统一模型配置
 
-所有模型调用都从 `config/models.json` 取，**代码里不写死任何模型名**。换模型或换厂商只改这一个文件。
+所有模型调用都从 `config/models.json` 取，**代码里不写死任何模型名**。换模型或换厂商只改这一个文件。启动时界面左下角会逐个显示角色就绪状态。
 
 配置分三层：
 
-**providers** —— 服务商端点。内置方舟、Anthropic、OpenAI 兼容三种，`kind` 决定用哪种协议（`openai` / `anthropic`），`apiKeyEnv` 指向 `.env` 里的变量名。
+**providers** —— 服务商端点。内置火山方舟（`openai` 兼容协议）、Anthropic（`anthropic` 协议）、OpenAI 兼容端点三种，`apiKeyEnv` 指向 `.env` 里的变量名。模型调用全部由 `backend/app/providers/llm.py` 用 httpx 直连（`/chat/completions`、`/responses`、`/v1/messages`）。
 
 **roles** —— 按**用途**声明模型，流水线只认角色名，不认具体型号：
 
@@ -40,74 +76,114 @@ npm run check            # 自检：不花钱不出图，只验配置和纯函�
 "writer": { "provider": "anthropic", "model": "claude-opus-4-20250514", "api": "chat" }
 ```
 
-再在 `.env` 里补上 `ANTHROPIC_AUTH_TOKEN` 即可，其余代码无需改动。启动时控制台会逐个打印角色的就绪状态，界面左下角也会实时显示。
+再在 `.env` 里补上 `ANTHROPIC_AUTH_TOKEN` 即可，其余代码无需改动。
 
 **search / imagePolicy** —— 搜索链路和配图策略，见下。
 
+## 六步流水线
+
+- **资料**：把选题拆成多个检索角度并发搜索，再归纳成结构化资料包（概述、切入角度、关键事实、可用引述、资料缺口、来源列表）
+- **大纲**：章节、要点、引用资料编号、配图提示、建议字数，全部可在界面上编辑、增删、调序
+- **正文**：逐节撰写，每节都能看到完整大纲和上一节结尾；用到的数据带 `[n]` 标注来源
+- **配图**：按章节检索新闻页/官网原图，校验尺寸并打分排序，每节给出多个候选，点缩略图换图
+- **排版**：把正文、选定配图、署名和参考资料合成最终 HTML / Markdown，内置多套主题，可预览、可导出
+- **封面**：文本模型读完正文提炼画面创意，结合文中真实配图素材，由图片模型出多张变体供挑选
+
+每一步的产物都落在 SQLite（`artifacts` 表，保留版本），刷新页面、重启服务都不丢，也可以单独重做某一步 —— 重做上游会自动清掉下游失效的产物（排版不清封面；换配图只清排版）。
+
+长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。
+
 ## 配图：优先真实原图
 
-这是整条流水线最核心、也最容易糊弄过去的一步。实现路径是：
-
 1. 用章节的**配图提示**（大纲里可编辑，写得越具体越好）去搜新闻报道页和官网新闻稿页；
-2. 抓取这些页面里的图片 —— 优先 `og:image` 和带 `<figcaption>` 的 `<figure>`，这是新闻站正文配图的标准结构；
-3. 逐张校验：能否访问、真实宽高（直接读 JPEG/PNG/GIF/WebP 文件头，不依赖图像库）、是否是图标或埋点像素；
-4. 打分排序：权威域名、政府/教育站点、有图注、尺寸大、横图、关键词匹配，都会加权；
-5. 可选开启**视觉复核** —— 让视觉模型逐张看图，判断画面是否真的贴题，并顺手生成中文图注；
-6. 实在找不到可用原图，才回退 AI 生成示意图，并明确标注"AI 示意图"，不冒充真实照片。
+2. 抓取这些页面里的图片 —— 优先 `og:image` 和带 `<figcaption>` 的 `<figure>`；
+3. 逐张校验：能否访问、真实宽高（直接读 JPEG/PNG/GIF/WebP 文件头）、是否是图标或埋点像素；
+4. 打分排序：权威域名、政府/教育站点、有图注、尺寸大、横图、关键词匹配都会加权；
+5. 可选开启**视觉复核** —— 让视觉模型逐张看图，判断画面是否真的贴题；
+6. 实在找不到可用原图，才回退 AI 生成示意图，并明确标注「AI 示意图」。
 
-每一节都返回候选列表，界面上点缩略图即可换图，每张图都带来源页链接和署名。排版时署名会写进图注。
+抓取前做 SSRF 校验：仅允许 http(s)，DNS 解析结果必须是公网地址，重定向逐跳校验，限制响应体大小。
 
 `config/models.json` 里的 `imagePolicy` 控制这套策略：
 
-- `minWidth: 480` —— 低于此宽度直接淘汰。这是实测值：国内门户的正文主图常为 550px，而 App 下载条和图标多在 440px 以下，480 刚好分开两者。
-- `trustedDomainHint` —— 加权的权威域名清单，可自行增删。
-- `candidatesPerSection` —— 每节保留几个候选供挑选。
-- `fallbackToGenerated` —— 置 false 则宁缺毋滥，不用 AI 补图。
+- `minWidth: 480` —— 低于此宽度直接淘汰（国内门户正文主图常为 550px，App 下载条和图标多在 440px 以下）
+- `trustedDomainHint` —— 加权的权威域名清单，可自行增删
+- `candidatesPerSection` —— 每节保留几个候选供挑选
+- `fallbackToGenerated` —— 置 false 则宁缺毋滥，不用 AI 补图
 
 ## 封面：按内容和素材生成
 
-不是拿标题去套模板。流程是：
-
 1. 文本模型**读完正文**，提炼出具体可画的画面创意（主体、构图、色调、氛围、负面约束）；
-2. 把创意连同**文中选用的真实配图**一起喂给图片模型 —— 真实素材作参考图，封面的主体特征和色彩气质就能和文章内容对上，而不是凭标题臆想；
+2. 把创意连同**文中选用的真实配图**一起喂给图片模型，让封面主体和配色贴合内容；
 3. 一次出多张变体，界面上挑选，选定后排版预览立即带上封面。
 
 提示词里硬性禁止画面出现文字、水印、logo，并要求留出标题叠字的空间。
 
 ## 资料可溯源
 
-正文里用到的数据会带 `[n]` 标注，对应资料清单的编号；排版时文末自动附上实际引用到的参考资料列表。写作提示词里明确要求：**资料里没有的数字一律不写**，宁可留白也不编造。
+正文里用到的数据带 `[n]` 标注，对应资料清单的编号；排版时文末自动附上实际引用到的参考资料列表。写作提示词里明确要求：**资料里没有的数字一律不写**，宁可留白也不编造。
 
 ## 目录结构
 
 ```
-config/models.json        统一模型配置 —— 要改模型只改这里
-server/
-  config.js               配置加载与角色解析
-  index.js                HTTP 服务（耗时步骤走 SSE 流式回传进度）
-  store.js                项目持久化，一个项目一个 JSON
-  selftest.js             自检
-  providers/
-    llm.js                文本模型（openai / responses / anthropic 三种协议）
-    image.js              图片生成与落盘
-    search.js             搜索链路，可插拔
-    scrape.js             网页原图抓取与校验
-  pipeline/               六步流水线，一步一个文件
-web/                      工作台前端（零框架）
-data/projects/            项目存档
-data/assets/              生成的图片（方舟返回的链接 24 小时失效，所以落本地）
+config/models.json          统一模型配置 —— 要改模型只改这里
+backend/
+  app/
+    main.py                 FastAPI 入口、lifespan、SPA 静态托管
+    settings.py             pydantic-settings 读取 .env
+    model_config.py         加载并校验 config/models.json
+    db.py                   SQLAlchemy async engine / session / 迁移
+    models.py               ORM：Project, Artifact, Job, JobEvent, Asset, Usage
+    schemas.py              Pydantic 请求模型
+    logging_setup.py        JSON 结构化日志 + 请求 ID
+    api/                    routers：health, projects, jobs, pipeline, usage
+    services/               业务编排：projects / jobs / artifacts / importer / usage / rate_limit
+    pipeline/               六步流水线 research / outline / content / illustrate / layout / cover + handlers
+    providers/              llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
+    workers/                asyncio 任务 runner、handler 注册表
+  migrations/               Alembic
+  scripts/import_json.py    导入旧版 data/projects/*.json
+  tests/                    pytest（含黄金基准、E2E 专用后端 e2e_app.py）
+frontend/
+  src/
+    api/                    HTTP 客户端（projects / jobs / health）
+    stores/                 Pinia：projects、job（SSE 进度）、ui、health
+    composables/            useStepJob
+    router/                 Vue Router：/、/projects/:id、/settings
+    views/                  HomeView、WorkbenchView、SettingsView
+    components/             AppSidebar、NewTopicModal、六个 Step* 面板、OutlineSectionEditor 等
+    utils/                  steps、markdown
+    styles/main.css
+  e2e/                      Playwright 用例与 E2E 后端启动脚本
+  playwright.config.ts
+data/                       运行时数据：app.db + assets/（gitignore）
+docs/architecture.md        技术框架与阶段说明
+server/  web/               旧版 Node 实现（迁移前的参考实现，已不再维护）
 ```
 
-每一步的产物都会落盘，刷新页面、重启服务都不丢，也可以单独重做某一步 —— 改了上游会自动清掉下游失效的产物。
+## 测试与检查
+
+```bash
+# 后端
+cd backend
+.venv/bin/pytest                 # 全部单测 + 接口测试（不访问外部网络）
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright
+
+# 前端
+cd frontend
+npm run typecheck                # vue-tsc
+npm test                         # Vitest（只跑 src/ 下的用例）
+npm run test:e2e                 # 先 vite build，再用 Playwright 跑主流程
+```
+
+E2E 不碰 `data/`、不花钱：`e2e/server.sh` 用临时 `DATA_DIR` 和端口 8011 启动 `backend/tests/e2e_app.py`，复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把调用外部模型与搜索的函数换成确定性假数据。
 
 ## 已知限制
 
-**联网搜索需要单独开通。** 方舟的 `web_search` 是独立计费的内容插件，当前账号未开通，接口会返回 `ToolNotOpen`。未开通时搜索链路自动降级到占位数据：**流程能完整跑通，但资料和配图不是真实检索结果**，界面和资料页都会明确标黄提示，不会让你误以为拿到了真数据。
+**联网搜索需要单独开通。** 方舟的 `web_search` 是独立计费的内容插件，未开通时接口会返回 `ToolNotOpen`，搜索链路自动降级到占位数据：**流程能完整跑通，但资料和配图不是真实检索结果**，界面和资料页都会明确标黄提示。左下角「联网搜索」有三档状态，不会拿凭证齐全冒充可用：`待实测 ?`、`✓`（实测成功）、`未开通（占位兜底）!`。开通地址：https://console.volcengine.com/common-buy/CC_content_plugin 。想换别的搜索源，在 `backend/app/providers/search.py` 里加一个 provider，并在 `config/models.json` 的 `search.chain` 里排上即可。
 
-开通与否只有真正调一次才知道，所以左下角的「联网搜索」有三档状态，不会拿凭证齐全冒充可用：`待实测 ?`（刚启动，还没发起过检索）、`✓`（实测成功）、`未开通（占位兜底）!`（实测失败，鼠标悬停看具体原因）。
+**部分站点抓不到图。** 境外站点可能受网络限制连不上；少数站点的图片完全由 JS 渲染，静态 HTML 里没有图片地址。这类页面会自然落空，由其他候选页或 AI 兜底补上。
 
-开通地址：https://console.volcengine.com/common-buy/CC_content_plugin
-
-开通后无需改任何代码，重启即生效。想换别的搜索源，在 `server/providers/search.js` 里加一个 provider、在配置的 `search.chain` 里排上即可。
-
-**部分站点抓不到图。** 境外站点可能受网络限制直接连不上；少数站点的图片完全由 JS 渲染，静态 HTML 里没有图片地址。这类页面会自然落空，由其他候选页或 AI 兜底补上。
+**单进程任务队列。** worker 跑在应用进程内（Uvicorn 单 worker），同项目同一时间只允许一个任务；要横向扩展需改成独立 worker + Redis，见 `docs/architecture.md` 的暂缓项。
