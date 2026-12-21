@@ -57,7 +57,7 @@ docker compose up --build         # → http://127.0.0.1:8001/
 
 ### 导入旧版数据
 
-旧版 Node 实现的 `data/projects/*.json` 可以导入 SQLite（默认跳过已存在的项目）：
+旧版（Node 实现，代码已移除）遗留的 `data/projects/*.json` 可以导入 SQLite（默认跳过已存在的项目）：
 
 ```bash
 backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwrite]
@@ -175,7 +175,9 @@ frontend/
   playwright.config.ts
 data/                       运行时数据：app.db + assets/（gitignore）
 docs/architecture.md        技术框架与阶段说明
-server/  web/               旧版 Node 实现（迁移前的参考实现，已不再维护）
+Dockerfile                  多阶段镜像：Node 构建前端 → Python 运行后端
+docker-compose.yml          单容器编排（127.0.0.1:8001，挂载 data/ 与 config/models.json）
+.github/workflows/ci.yml    后端 / 前端 / 镜像构建三组 CI 任务
 ```
 
 ## 测试与检查

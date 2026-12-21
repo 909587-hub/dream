@@ -14,52 +14,58 @@
 dream/
 ├── backend/                      Python 3.12+
 │   ├── app/
-│   │   ├── main.py               FastAPI 入口、lifespan、路由挂载、静态资源
+│   │   ├── main.py               FastAPI 入口、lifespan、请求 ID 中间件、SPA 静态托管
 │   │   ├── settings.py           pydantic-settings 读取 .env
 │   │   ├── model_config.py       加载并校验 config/models.json
-│   │   ├── db.py                 SQLAlchemy async engine / session
-│   │   ├── models/               ORM：Project, Artifact, Job, JobEvent, Asset, Usage
-│   │   ├── schemas/              Pydantic 请求/响应/LLM 输出模型
-│   │   ├── api/                  routers：health, projects, steps, jobs, assets, export
-│   │   ├── services/             业务编排：project, job, asset, export
-│   │   ├── pipeline/             六步流水线：research/outline/content/illustrate/layout/cover
-│   │   ├── providers/
+│   │   ├── db.py                 SQLAlchemy async engine / session / 启动时跑迁移
+│   │   ├── models.py             ORM：Project, Artifact, Job, JobEvent, Asset, Usage
+│   │   ├── schemas.py            Pydantic 请求/响应模型
+│   │   ├── logging_setup.py      JSON 结构化日志
+│   │   ├── errors.py             统一错误类型与错误响应
+│   │   ├── api/                  routers：health, projects, jobs, pipeline, usage
+│   │   ├── services/             业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status
+│   │   ├── pipeline/             六步流水线 research / outline / content / illustrate / layout / cover + handlers
 │   │   ├── providers/            llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
-│   │   │   ├── search/           base.py, ark.py, mock.py, chain.py
-│   │   │   ├── scrape/           fetch + extract + validate + SSRF 防护
-│   │   │   └── image.py
-│   │   ├── prompts/              提示词模板（带版本号）
-│   │   └── workers/runner.py     asyncio 任务 worker + 事件总线
+│   │   └── workers/              asyncio 任务 runner、handler 注册表、context / errors
 │   ├── migrations/               Alembic
-│   └── tests/                    pytest
+│   ├── scripts/import_json.py    旧 data/projects/*.json 导入 SQLite（CLI）
+│   ├── tests/                    pytest（含 golden/ 黄金基准、e2e_app.py E2E 专用后端）
+│   ├── pyproject.toml
+│   └── requirements.lock / requirements-dev.lock
 ├── frontend/                     Vue 3 + TypeScript + Vite
 │   ├── src/
-│   │   ├── api/                  HTTP 客户端、类型（可由 OpenAPI 生成）
-│   │   ├── stores/               Pinia：项目、任务进度、健康状态
-│   │   ├── router/               Vue Router
-│   │   ├── views/                项目列表、六步工作台
-│   │   ├── components/           步骤面板、大纲编辑、配图选择、预览等
-│   │   └── composables/
-│   └── e2e/                      Playwright
-├── config/models.json            统一模型配置（沿用现有格式）
-├── backend/scripts/import_json.py  旧 data/projects/*.json 导入 SQLite（CLI）
+│   │   ├── api/                  HTTP 客户端（client / projects / jobs / health）
+│   │   ├── stores/               Pinia：projects、job（SSE 进度）、ui、health
+│   │   ├── composables/          useStepJob
+│   │   ├── router/               Vue Router：/、/projects/:id、/settings
+│   │   ├── views/                HomeView、WorkbenchView、SettingsView
+│   │   ├── components/           步骤面板、大纲编辑、配图选择、预览、弹层等
+│   │   ├── utils/                steps、markdown
+│   │   ├── types/
+│   │   └── styles/main.css
+│   ├── e2e/                      Playwright 用例与 E2E 后端启动脚本
+│   └── playwright.config.ts
+├── config/models.json            统一模型配置（唯一模型配置源）
 ├── data/                         运行时数据：app.db + assets/（gitignore）
 ├── Dockerfile / docker-compose.yml
+├── .github/workflows/ci.yml      CI：后端检查 / 前端检查与 E2E / 镜像构建
 └── docs/architecture.md
 ```
+
+> 迁移前的旧版 Node 实现（原 `server/`、`web/` 与根目录 `package.json`）已删除，需要对照时见 git 历史 `380a1ab`。`data/projects/*.json` 旧数据仍可用 `backend/scripts/import_json.py` 导入。
 
 ## 3. 后端选型
 
 | 用途 | 选型 | 说明 |
 |---|---|---|
-| 语言与包管理 | Python 3.12+、**uv**、`pyproject.toml` | 锁文件 `uv.lock`；本机系统 Python 为 3.9，需用 uv 或 Docker 提供 3.12 |
+| 语言与包管理 | Python 3.12+、venv + pip、`pyproject.toml` | 依赖锁定用 `requirements.lock`（运行时）与 `requirements-dev.lock`（开发/CI），由干净 Python 3.12 环境 `pip freeze` 生成 |
 | Web 框架 | **FastAPI** + Uvicorn | 自动 OpenAPI、Pydantic 校验、原生 async；SSE 用 `StreamingResponse` 或 `sse-starlette` |
 | 配置 | Pydantic v2 + **pydantic-settings** | `.env` 与 `config/models.json` 启动时强校验，fail fast |
 | 数据库 | **SQLAlchemy 2.0（async）+ aiosqlite + Alembic** | 单文件 `data/app.db`；模型迁移有版本；Drizzle 等价物即 Alembic |
 | 任务执行 | **持久化 jobs 表 + 应用内 asyncio worker** | lifespan 启动；事件写库供 SSE 重放；支持取消、重试退避、幂等 |
 | HTTP 客户端 | **httpx**（async）+ **tenacity** | 统一超时、重试退避、限流 |
 | 网页解析 | **BeautifulSoup4 + lxml**；图片宽高直接解析 JPEG/PNG/GIF/WebP 文件头 | 替换正则解析；不引 Pillow |
-| 排版渲染 | 沿用旧版 `_HTML_TEMPLATE` 字符串模板 + 手写 `esc()` 转义 | 与黄金基准逐字一致，不引 Jinja2 / markdown-it |
+| 排版渲染 | 沿用 `_HTML_TEMPLATE` 字符串模板 + 手写 `esc()` 转义（迁移前实现的设计） | 与黄金基准逐字一致，不引 Jinja2 / markdown-it |
 | 模型调用 | 全部 **httpx** 直连：OpenAI 兼容 `/chat/completions`、`/responses`，Anthropic `/v1/messages`；tenacity 重试 408/409/429/5xx 与网络错误（当前 openai/anthropic SDK 已改用 httpx2、参数集合随版本变动，不引入） | 统一 `Provider` 接口，能力声明：vision / json / web_search / stream |
 | 可观测 | stdlib logging + JSON formatter（`app/logging_setup.py`）、请求 ID 中间件（`X-Request-ID` 透传/生成） | 日志结构化、可检索；任务日志带 jobId / projectId / step |
 | 测试 | **pytest + pytest-asyncio + httpx ASGITransport + respx** | respx mock 外部 HTTP，测试不花钱 |
@@ -69,10 +75,10 @@ dream/
 
 | 用途 | 选型 | 说明 |
 |---|---|---|
-| 框架 | **Vue 3（`<script setup>`）+ TypeScript + Vite** | 组件化重写现有 898 行 `app.js` |
+| 框架 | **Vue 3（`<script setup>`）+ TypeScript + Vite** | 组件化实现六步工作台（`frontend/src`） |
 | 路由 | Vue Router | 项目列表 / 工作台 / 设置 |
 | 状态 | Pinia | 项目数据、任务进度、健康状态 |
-| UI 组件 | 不引第三方 UI 库 | 沿用旧版视觉语言的自定义 CSS（`src/styles/main.css`），体积小、无额外构建配置 |
+| UI 组件 | 不引第三方 UI 库 | 沿用迁移前界面的视觉语言（`src/styles/main.css` 自定义 CSS），体积小、无额外构建配置 |
 | Markdown | 自写轻量渲染 `src/utils/markdown.ts` | 先转义再产出白名单标签（标题/引用/列表/粗体/代码/引用角标），单测覆盖 XSS |
 | 进度推送 | 创建 job 后用 **EventSource** 订阅 `GET /api/jobs/{id}/events` | 支持 `Last-Event-ID` 断线续传 |
 | 质量 | Vitest + Vue Test Utils、Playwright（e2e）、`vue-tsc` | CI 同后端（未引 ESLint / Prettier） |
@@ -118,7 +124,7 @@ dream/
 - **事务**：产物写入 + 下游失效在同一事务内完成。
 - **幂等**：job 带参数哈希/幂等键，避免重复点击重复扣费。
 - **SSRF 防护**：`scrape` 请求前先 DNS 解析，拒绝私网/回环/链路本地地址；限制重定向次数、响应大小与 content-type。
-- **提示词版本化**：`prompts/` 下独立文件并带版本号，版本写入 artifact，便于回溯与回归测试。
+- **提示词与步骤同源**：各步骤的提示词就在对应的 `app/pipeline/<step>.py` 里，不集中抽到单独目录；改提示词时同步更新对应的单测 / 黄金用例。
 - **LLM 输出校验**：Pydantic 模型校验，失败时带错误信息自动重试一次。
 - **凭据**：只从环境变量 / `.env` 读取，不进日志。
 - **旧数据迁移**：`backend/scripts/import_json.py` 把 `data/projects/*.json` 导入 `projects` + `artifacts`（默认跳过已存在项目，`--overwrite` 覆盖）。
@@ -130,8 +136,8 @@ dream/
   - 前端 `cd frontend && npm run dev`（Vite 代理 `/api`、`/assets` 到 8001；dev 端口 5174）
   - 后端测试/检查：`.venv/bin/pytest`、`.venv/bin/ruff check .`、`.venv/bin/pyright`；依赖锁定用 `backend/requirements.lock`（运行时）与 `requirements-dev.lock`（开发/CI），由干净 Python 3.12 环境 `pip freeze` 生成
 - 可观测相关环境变量：`LOG_LEVEL`（默认 `INFO`）、`RATE_LIMIT_PER_MINUTE`（默认 60，0 关闭）
+- 前端测试/检查：`npm run typecheck`、`npm test`（Vitest）、`npm run test:e2e`（先 `vite build`，再 Playwright 跑主流程）
 - Docker：根目录 `Dockerfile` + `docker-compose.yml`（`docker compose up --build` → `http://127.0.0.1:8001/`）
-  - 前端测试/检查：`npm run typecheck`、`npm test`（Vitest）、`npm run test:e2e`（先 `vite build`，再 Playwright 跑主流程）
 - 生产：`vite build` 产物由 FastAPI 的 `SPAStaticFiles` 托管（history 路由回退到 `index.html`），单容器；`data/` 作为卷持久化
 - 静态资源前缀：前端构建产物放 `/static/`（`vite.config.ts` 的 `build.assetsDir`）；`/assets/` 留给运行时图片（`data/assets/`），两者不冲突
 - 进程模型：Uvicorn 单 worker（应用内 worker）；横向扩展时改为独立 worker 进程 + Redis
@@ -150,10 +156,10 @@ dream/
 > 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover 五个任务 handler；layout 是纯函数，走同步接口。
 > 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
 > 缺上游产物时启动步骤返回 400（"请先生成大纲" / "请先生成正文"）。抓图前做 SSRF 校验（仅 http(s)、DNS 结果须为公网地址、重定向逐跳校验、限制响应体大小）。
-> 黄金基准：`backend/tests/golden/golden.json` 由旧 Node 实现生成，排版 / 大纲归一化 / 字数 / 图片尺寸逐字对比。
+> 黄金基准：`backend/tests/golden/golden.json` 由迁移前的 Node 实现生成（该实现已从仓库删除，见 git 历史 `380a1ab`），排版 / 大纲归一化 / 字数 / 图片尺寸逐字对比。
 
 > 阶段 3 说明：`frontend/src` 全部为 Vue 3 `<script setup>` + TypeScript 组件：`AppSidebar`（项目列表、健康状态）、`NewTopicModal`、`StepTabs`、六个步骤面板（`StepResearch` / `StepOutline` / `StepContent` / `StepIllustrate` / `StepLayout` / `StepCover`）、`OutlineSectionEditor`、`ProgressBox`、`DegradedNote`、`LightboxView`、`ToastHost`；Pinia stores：`projects`（项目与产物）、`job`（EventSource 进度、取消、断线兜底查询）、`ui`（toast / 弹层）、`health`。
-> 长任务统一走 `useStepJob().runStep()`：POST 启动 → EventSource 订阅 → 完成后刷新项目与列表；取消弹「任务已取消」，失败弹错误信息。样式不再依赖第三方 UI 库，沿用旧版 `web/style.css` 的视觉语言并对齐新类名。
+> 长任务统一走 `useStepJob().runStep()`：POST 启动 → EventSource 订阅 → 完成后刷新项目与列表；取消弹「任务已取消」，失败弹错误信息。样式不再依赖第三方 UI 库，沿用迁移前界面的视觉语言并对齐新类名。
 > 大纲编辑在本地副本上进行（`JSON` 深拷贝，避免 `structuredClone` 无法克隆 Vue 响应式代理），保存后回写项目。
 > E2E：`frontend/playwright.config.ts` 启动 `frontend/e2e/server.sh`（临时 `DATA_DIR`、端口 8011、`backend/tests/e2e_app.py`），后者复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把会调用外部模型与搜索的流水线函数换成确定性假数据；`e2e/workbench.spec.ts` 覆盖新建校验、六步主流程（含改大纲、换图、换主题、选封面、导出 HTML/MD、预览、刷新持久化、删除）、取消运行中任务与失败提示。Vitest 用例只跑 `src/**/*.{test,spec}.ts`，不跑 `e2e/`。
 
@@ -162,6 +168,7 @@ dream/
 > 限流：`app/services/rate_limit.py` 的进程内滑动窗口限流，挂在步骤任务创建接口上（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限 429 `rate_limited`。
 > 交付：根目录 `Dockerfile`（Node 22 构建前端 → Python 3.12-slim 运行，依赖从 `backend/requirements.lock` 安装）、`docker-compose.yml`（`127.0.0.1:8001`、`./data` 卷、`config/models.json` 只读挂载）、`.github/workflows/ci.yml`（后端 lint/typecheck/pytest、前端 typecheck/vitest/e2e、docker build）。
 > 未做/保持现状：`usage` 的 `cost_usd` 暂记 0（单价随厂商变动，未内置价目表）；限流是单进程内存实现，多 worker 时需换成共享存储；真实模型链路仍需在有 API Key 的环境实测。
+> 清理：旧版 Node 实现（`server/`、`web/`、根目录 `package.json`）已删除，仓库只保留 FastAPI + Vue 一套代码；需要对照迁移前实现时见 git 历史 `380a1ab`。
 
 ## 10. 暂缓项（需要时再加）
 

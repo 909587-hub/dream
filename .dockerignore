@@ -24,7 +24,5 @@ frontend/playwright-report
 frontend/e2e
 frontend/playwright.config.ts
 
-# 旧版 Node 实现与文档不进镜像
-server
-web
+# 文档不进镜像
 docs
