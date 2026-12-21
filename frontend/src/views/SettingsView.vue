@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import ModelAdminPanel from '../components/ModelAdminPanel.vue'
 import { useHealthStore } from '../stores/health'
 
 const health = useHealthStore()
@@ -17,38 +18,12 @@ onMounted(() => {
       <router-link class="btn sm" to="/">← 返回</router-link>
     </div>
 
+    <ModelAdminPanel />
+
     <div v-if="health.loading && !data" class="card"><p class="desc">正在检查后端…</p></div>
     <div v-else-if="health.error && !data" class="note err">{{ health.error }}</div>
 
     <template v-if="data">
-      <div class="card">
-        <h3>模型角色</h3>
-        <p class="desc">
-          配置在 <code>config/models.json</code>。密钥通过环境变量提供，这里只显示是否就绪。
-        </p>
-        <table class="kv">
-          <thead>
-            <tr>
-              <th>角色</th>
-              <th>提供方</th>
-              <th>模型</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in data.roles" :key="r.role">
-              <td>{{ r.label || r.role }}</td>
-              <td>{{ r.provider }}</td>
-              <td>{{ r.model }}</td>
-              <td>
-                <span :class="['st', r.ready ? 'ok' : 'no']">{{ r.ready ? '✓ 就绪' : '✗ 未就绪' }}</span>
-                <div v-if="!r.ready && r.reason" class="desc" style="margin: 0">{{ r.reason }}</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
       <div class="card">
         <h3>联网搜索</h3>
         <table class="kv">

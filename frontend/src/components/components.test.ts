@@ -19,6 +19,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     research: null,
     outline: null,
     article: null,
+    review: null,
     illustrations: null,
     layout: null,
     cover: null,
@@ -149,7 +150,7 @@ describe('NewTopicModal', () => {
     push.mockReset()
   })
 
-  async function setup(open = true) {
+  async function setup(open = true, prefill?: { topic?: string; notes?: string }) {
     vi.doMock('vue-router', () => ({ useRouter: () => ({ push }) }))
     createProject = vi.fn(async (payload: unknown) => ({
       project: { ...makeProject(), id: 'new-1', topic: (payload as { topic: string }).topic },
@@ -175,7 +176,7 @@ describe('NewTopicModal', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const ui = useUiStore()
-    if (open) ui.openNewTopic()
+    if (open) ui.openNewTopic(prefill)
     const w = mount(Modal, { global: { plugins: [pinia] } })
     await w.vm.$nextTick()
     return { w, ui }
@@ -192,6 +193,19 @@ describe('NewTopicModal', () => {
     expect(createProject).not.toHaveBeenCalled()
     expect(ui.toast?.message).toBe('请先填写选题')
     expect(ui.toast?.isErr).toBe(true)
+  })
+
+  it('prefills topic and notes when opened from a suggested topic', async () => {
+    const notes = ['切入角度：成本结构', '选题理由：重要', '参考来源：\n- 新闻 https://a.test/1'].join(
+      '\n',
+    )
+    const { w } = await setup(true, { topic: '推荐选题', notes })
+    expect((w.get('[data-testid="topic-input"]').element as HTMLInputElement).value).toBe(
+      '推荐选题',
+    )
+    expect((w.get('[data-testid="notes-input"]').element as HTMLTextAreaElement).value).toBe(
+      notes,
+    )
   })
 
   it('creates a project with requirements and opens the workbench', async () => {

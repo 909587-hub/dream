@@ -1,12 +1,12 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { cancelJob, getJob, startStep } from '../api/jobs'
-import type { JobEventProgress, StepKey } from '../types/project'
+import type { JobEventProgress, JobStep } from '../types/project'
 
 export interface ActiveJob {
   jobId: string
   projectId: string
-  step: StepKey
+  step: JobStep
   status: 'running' | 'retrying'
   message: string
   progress: JobEventProgress | null
@@ -43,7 +43,7 @@ export const useJobStore = defineStore('job', () => {
   const active = ref<ActiveJob | null>(null)
   const busy = computed(() => active.value !== null)
 
-  async function watchJob(jobId: string, projectId: string, step: StepKey): Promise<void> {
+  async function watchJob(jobId: string, projectId: string, step: JobStep): Promise<void> {
     active.value = {
       jobId,
       projectId,
@@ -114,7 +114,7 @@ export const useJobStore = defineStore('job', () => {
 
   async function run(
     projectId: string,
-    step: StepKey,
+    step: JobStep,
     params: Record<string, unknown> = {},
   ): Promise<void> {
     if (active.value) throw new Error('已有任务在进行中')

@@ -42,7 +42,7 @@ cp .env.example .env              # 填入 API Key
 docker compose up --build         # → http://127.0.0.1:8001/
 ```
 
-镜像分两阶段构建（Node 构建前端 → Python 运行后端），`./data` 挂载为数据卷，`./config/models.json` 只读挂载，换模型不用重新构建。
+镜像分两阶段构建（Node 构建前端 → Python 运行后端），`./data` 挂载为数据卷，`./config/models.json` 只读挂载，换模型不用重新构建。注意：只读挂载下设置页的「模型管理」可以查看和测试，但保存会被拒绝；需要在界面里改模型/供应商时，请把 compose 里该挂载改为可写（例如挂载整个 `./config` 目录），或在宿主机改文件后重启。
 
 ### 环境变量
 
@@ -65,7 +65,7 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 
 ## 统一模型配置
 
-所有模型调用都从 `config/models.json` 取，**代码里不写死任何模型名**。换模型或换厂商只改这一个文件。启动时界面左下角会逐个显示角色就绪状态。
+所有模型调用都从 `config/models.json` 取，**代码里不写死任何模型名**。换模型或换厂商可以改这个文件，也可以在界面左下角进入「模型与服务 → 模型管理」直接切换（见下文「模型管理」）。启动时界面左下角会逐个显示角色就绪状态。
 
 配置分三层：
 
@@ -80,8 +80,7 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 | `writer` | 正文写作 | 温度高一些，上下文要大 |
 | `vision` | 配图审核 | 看图判断是否贴题，需支持图片输入 |
 | `image` | 封面与示意图生成 | 图片生成模型 |
-
-`config/models.json` 里另有一个旧版带来的 `reviewer` 角色（正文评审参考打分），当前六步流水线尚未接入，健康检查会照常列出它的就绪状态。
+| `reviewer` | 正文评审（参考打分） | 独立于写作模型给正文打分；未配置时正文步骤仍可做规则检查，只提示评审模型未出分 |
 
 想把正文换成 Claude，只改一处：
 
@@ -104,13 +103,29 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 
 每一步的产物都落在 SQLite（`artifacts` 表，保留版本），刷新页面、重启服务都不丢，也可以单独重做某一步 —— 重做上游会自动清掉下游失效的产物（排版不清封面；换配图只清排版）。
 
-长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。
+长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。除六步外，`review` 也可以作为任务步骤发起（正文评审），不占步骤条位置，不算进六步进度。
+
+## 选题推荐、正文评审与模型管理
+
+**选题推荐（首页）**：选一个行业（内置 20 个常见行业，可自行输入），后端并发检索权威新闻、官方网站和社交平台的最新动态，去重后交给 `outline` 角色归纳出最多 6 个选题建议（标题、切入角度、理由、关键词、参考来源）。检索全部失败或没有结果时会明确标黄提示，不会伪造选题。点击「用这个选题 →」会把标题、角度、理由和参考来源带入新建选题弹窗的补充要求。接口：`POST /api/topics/suggest`（`{ "industry": "..." }`，与步骤任务共用按 IP 的限流）。
+
+**正文评审（正文步骤内，「评审（参考）」卡片）**：对已生成的正文做两件事——
+- 确定性规则检查：套话/模板腔、小标题样式、收尾段句式重复、段落长短变化、`[n]` 引用标注、跨节重复片段、破折号密度、章节字数偏离大纲，共 8 项；
+- 独立评审模型打分：由 `reviewer` 角色读大纲与正文，给出 1–5 分总分、分维度得分与理由、写得好的地方、问题与修改建议。分数只用于横向比较提示词效果，不作权威结论。
+
+评审结果存为 `review` 产物；重做资料、大纲或正文会清掉旧评审（避免分数对不上新正文），单独重做评审则覆盖。`reviewer` 未配置或调用失败时规则检查结果照常返回，界面提示「评审模型未出分」。
+
+**模型管理（设置页 /「模型与服务」）**：
+- 角色区：为每个角色切换供应商和模型（测试连接后返回的模型列表会作为输入框候选）；
+- 供应商区：改显示名称、接口类型（`openai` / `anthropic`）、Base URL、API Key，可测试连通性（只拉 `/models` 列表，不产生生成费用）、删除未被角色占用的供应商，以及新增供应商；
+- 密钥只写入 `.env`（文件权限 600）并更新当前进程环境变量，配置文件里只保留环境变量名；任何接口响应都不回显密钥原文。
+- 接口：`GET /api/models`、`PUT /api/models/roles/{name}`、`PUT/DELETE /api/models/providers/{name}`、`POST /api/models/providers/{name}/test`。
 
 ## 可观测与运维
 
 - **结构化日志**：应用日志是每行一个 JSON（`ts` / `level` / `logger` / `message` / `requestId` + 任务字段 `jobId`、`projectId`、`step`、`durationMs` 等）。每个 HTTP 请求读入或生成 `X-Request-ID` 并回写响应头，日志里用同一个 `requestId` 串联；任务 runner 记录 `job_started` / `job_succeeded` / `job_failed` / `job_canceled` / `job_crashed`。
 - **用量统计**：每次成功的模型调用（三种文本协议 + 图片生成）按 role / provider / model 记录 token 用量到 `usage` 表，失败或取消的任务也会把已产生的调用记下来。`GET /api/projects/{id}/usage` 返回按角色汇总（`calls`、`inputTokens`、`outputTokens`、`costUsd`；`costUsd` 暂记 0，未内置价目表）。
-- **限流**：步骤任务创建接口按客户端 IP 做滑动窗口限流（默认 60 次/分钟，`RATE_LIMIT_PER_MINUTE=0` 关闭），防止误点或脚本把付费调用打爆；单进程内存实现，多 worker 时需换共享存储。
+- **限流**：步骤任务创建接口与选题推荐接口按客户端 IP 做滑动窗口限流（默认 60 次/分钟，`RATE_LIMIT_PER_MINUTE=0` 关闭），防止误点或脚本把付费调用打爆；单进程内存实现，多 worker 时需换共享存储。
 
 ## 配图：优先真实原图
 

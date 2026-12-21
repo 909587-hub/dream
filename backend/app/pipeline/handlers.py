@@ -16,6 +16,7 @@ from app.pipeline import illustrate as illustrate_pipeline
 from app.pipeline import layout as layout_pipeline
 from app.pipeline import outline as outline_pipeline
 from app.pipeline import research as research_pipeline
+from app.pipeline import review as review_pipeline
 from app.pipeline.common import report
 from app.services.artifacts import current_fields, save_artifact
 from app.workers.context import JobContext
@@ -111,10 +112,25 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
     return cover
 
 
+async def handle_review(ctx: JobContext) -> dict[str, Any]:
+    async with ctx.session_factory() as session:
+        _project, arts = await _load(session, ctx.project_id)
+    article = arts.get("article")
+    if not article:
+        raise ValueError("请先生成正文")
+    return await review_pipeline.run_review(
+        article,
+        outline=arts.get("outline"),
+        research=arts.get("research"),
+        on_progress=ctx.emit,
+    )
+
+
 HANDLERS: dict[str, Any] = {
     "research": handle_research,
     "outline": handle_outline,
     "content": handle_content,
+    "review": handle_review,
     "illustrate": handle_illustrate,
     "cover": handle_cover,
 }

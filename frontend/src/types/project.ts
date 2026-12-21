@@ -156,6 +156,59 @@ export interface Requirements {
   extra: string
 }
 
+export interface ReviewRuleItem {
+  key: string
+  label: string
+  level: 'ok' | 'warn'
+  count: number
+  examples: string[]
+  detail: string
+}
+
+export interface ReviewRules {
+  words: number
+  paragraphs: number
+  warns: number
+  items: ReviewRuleItem[]
+}
+
+export interface ReviewDimension {
+  key: string
+  label: string
+  score: number
+  reason: string
+}
+
+export interface ReviewIssue {
+  quote: string
+  problem: string
+  suggestion: string
+}
+
+export interface ReviewJudge {
+  overall: number
+  dimensions: ReviewDimension[]
+  strengths: string[]
+  issues: ReviewIssue[]
+  summary: string
+}
+
+export interface ReviewModel {
+  role: string
+  provider: string
+  model: string
+}
+
+export interface Review {
+  generatedAt: string
+  words: number
+  model: ReviewModel | null
+  rules: ReviewRules
+  judge: ReviewJudge | null
+  judgeError: string
+  note: string
+}
+
 export interface Project {
   id: string
   topic: string
@@ -167,6 +220,7 @@ export interface Project {
   research: Research | null
   outline: Outline | null
   article: Article | null
+  review: Review | null
   illustrations: Illustrations | null
   layout: LayoutResult | null
   cover: Cover | null
@@ -183,6 +237,9 @@ export interface ProjectSummary {
 }
 
 export type StepKey = 'research' | 'outline' | 'content' | 'illustrate' | 'layout' | 'cover'
+
+/** 可以发起任务步骤：六步流水线 + 正文评审（不占步骤条位置） */
+export type JobStep = StepKey | 'review'
 
 export interface JobEventProgress {
   stage?: string

@@ -22,9 +22,9 @@ dream/
 │   │   ├── schemas.py            Pydantic 请求/响应模型
 │   │   ├── logging_setup.py      JSON 结构化日志
 │   │   ├── errors.py             统一错误类型与错误响应
-│   │   ├── api/                  routers：health, projects, jobs, pipeline, usage
-│   │   ├── services/             业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status
-│   │   ├── pipeline/             六步流水线 research / outline / content / illustrate / layout / cover + handlers
+│   │   ├── api/                  routers：health, projects, jobs, pipeline, usage, models, topics（限流依赖在 api/deps.py）
+│   │   ├── services/             业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status / models_admin
+│   │   ├── pipeline/             六步流水线 research / outline / content / illustrate / layout / cover + review / topics + handlers
 │   │   ├── providers/            llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
 │   │   └── workers/              asyncio 任务 runner、handler 注册表、context / errors
 │   ├── migrations/               Alembic
@@ -34,7 +34,7 @@ dream/
 │   └── requirements.lock / requirements-dev.lock
 ├── frontend/                     Vue 3 + TypeScript + Vite
 │   ├── src/
-│   │   ├── api/                  HTTP 客户端（client / projects / jobs / health）
+│   │   ├── api/                  HTTP 客户端（client / projects / jobs / health / models / topics）
 │   │   ├── stores/               Pinia：projects、job（SSE 进度）、ui、health
 │   │   ├── composables/          useStepJob
 │   │   ├── router/               Vue Router：/、/projects/:id、/settings
@@ -99,9 +99,11 @@ dream/
   - `PUT /api/projects/{id}/outline`（保存前端编辑的大纲）
   - `PUT /api/projects/{id}/illustrate/{section_id}/choose`
   - `PUT /api/projects/{id}/cover/choose`
+- 选题推荐：`POST /api/topics/suggest`（`{ "industry": "..." }`）→ 并发检索、去重、归纳出选题建议与来源；与步骤任务共用按 IP 限流
+- 模型管理：`GET /api/models`（角色/供应商脱敏视图）、`PUT /api/models/roles/{name}`（切供应商/模型）、`PUT /api/models/providers/{name}`（新增/修改供应商，`apiKey` 写 `.env`）、`DELETE /api/models/providers/{name}`（被角色占用时 400）、`POST /api/models/providers/{name}/test`（拉模型列表测连通性，不生成内容）
 - 导出与预览：`GET /api/projects/{id}/export.html`、`export.md`、`preview`
 - 用量：`GET /api/projects/{id}/usage` —— 按角色汇总模型调用的次数与 token
-- 限流：`POST /api/projects/{id}/steps/{step}` 按客户端 IP 限流（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限返回 429 `rate_limited`
+- 限流：`POST /api/projects/{id}/steps/{step}` 与 `POST /api/topics/suggest` 按客户端 IP 限流（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限返回 429 `rate_limited`
 - 静态资源：`GET /assets/{name}`（映射到 `data/assets/`）；前端构建产物在 `/static/`（`GET /` 与前端 history 路由由 `SPAStaticFiles` 托管，找不到文件时回退 `index.html`，未知 `/api/*` 仍返回 404）
 - 错误格式统一：`{ "error": { "code", "message", "details" } }` + 合适的 HTTP 状态码
 - OpenAPI 由 FastAPI 自动生成；前端类型可用 `openapi-typescript` 生成，保持契约一致
@@ -111,7 +113,7 @@ dream/
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `projects` | id, topic, notes, requirements(JSON), created_at, updated_at | 项目主表 |
-| `artifacts` | id, project_id, step, version, data(JSON), created_at | 每步产物，保留历史版本；上游重做时在事务内删除/失效下游 |
+| `artifacts` | id, project_id, step, version, data(JSON), created_at | 每步产物，保留历史版本；上游重做时在事务内删除/失效下游；`review` 也作为产物步存储（不占步骤条，重做 research / outline / content 时清除） |
 | `jobs` | id, project_id, step, status, params(JSON), attempts, error, created_at, started_at, finished_at | 状态：queued / running / succeeded / failed / canceled |
 | `job_events` | job_id, seq, event, payload(JSON), created_at | SSE 重放与审计 |
 | `assets` | id, project_id, kind(original/generated), source_url, local_path, width, height, page_url, site_name, caption, credit, sha256, created_at | 图片元数据；原图可溯源 |
@@ -153,12 +155,12 @@ dream/
 | 3 前端 | 六步工作台组件化：资料、大纲编辑、正文、配图换图、排版预览、封面选择、导出 | Playwright 走通主流程 | ✅ 完成 |
 | 4 加固交付 | SSRF、限流、结构化日志、usage 统计、Dockerfile/compose、CI | 单容器启动；CI 全绿 | ✅ 完成 |
 
-> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover 五个任务 handler；layout 是纯函数，走同步接口。
-> 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
+> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover / review 六个任务 handler；layout 是纯函数，走同步接口。
+> 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；重做 research / outline / content 会清掉旧 `review` 产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
 > 缺上游产物时启动步骤返回 400（"请先生成大纲" / "请先生成正文"）。抓图前做 SSRF 校验（仅 http(s)、DNS 结果须为公网地址、重定向逐跳校验、限制响应体大小）。
 > 黄金基准：`backend/tests/golden/golden.json` 由迁移前的 Node 实现生成（该实现已从仓库删除，见 git 历史 `380a1ab`），排版 / 大纲归一化 / 字数 / 图片尺寸逐字对比。
 
-> 阶段 3 说明：`frontend/src` 全部为 Vue 3 `<script setup>` + TypeScript 组件：`AppSidebar`（项目列表、健康状态）、`NewTopicModal`、`StepTabs`、六个步骤面板（`StepResearch` / `StepOutline` / `StepContent` / `StepIllustrate` / `StepLayout` / `StepCover`）、`OutlineSectionEditor`、`ProgressBox`、`DegradedNote`、`LightboxView`、`ToastHost`；Pinia stores：`projects`（项目与产物）、`job`（EventSource 进度、取消、断线兜底查询）、`ui`（toast / 弹层）、`health`。
+> 阶段 3 说明：`frontend/src` 全部为 Vue 3 `<script setup>` + TypeScript 组件：`AppSidebar`（项目列表、健康状态）、`NewTopicModal`、`StepTabs`、六个步骤面板（`StepResearch` / `StepOutline` / `StepContent` / `StepIllustrate` / `StepLayout` / `StepCover`）、`ModelAdminPanel`、`OutlineSectionEditor`、`ProgressBox`、`DegradedNote`、`LightboxView`、`ToastHost`；Pinia stores：`projects`（项目与产物）、`job`（EventSource 进度、取消、断线兜底查询）、`ui`（toast / 弹层 / 新建选题预填）、`health`（含 `applyRoles` 就地刷新角色状态）。
 > 长任务统一走 `useStepJob().runStep()`：POST 启动 → EventSource 订阅 → 完成后刷新项目与列表；取消弹「任务已取消」，失败弹错误信息。样式不再依赖第三方 UI 库，沿用迁移前界面的视觉语言并对齐新类名。
 > 大纲编辑在本地副本上进行（`JSON` 深拷贝，避免 `structuredClone` 无法克隆 Vue 响应式代理），保存后回写项目。
 > E2E：`frontend/playwright.config.ts` 启动 `frontend/e2e/server.sh`（临时 `DATA_DIR`、端口 8011、`backend/tests/e2e_app.py`），后者复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把会调用外部模型与搜索的流水线函数换成确定性假数据；`e2e/workbench.spec.ts` 覆盖新建校验、六步主流程（含改大纲、换图、换主题、选封面、导出 HTML/MD、预览、刷新持久化、删除）、取消运行中任务与失败提示。Vitest 用例只跑 `src/**/*.{test,spec}.ts`，不跑 `e2e/`。
@@ -169,6 +171,8 @@ dream/
 > 交付：根目录 `Dockerfile`（Node 22 构建前端 → Python 3.12-slim 运行，依赖从 `backend/requirements.lock` 安装）、`docker-compose.yml`（`127.0.0.1:8001`、`./data` 卷、`config/models.json` 只读挂载）、`.github/workflows/ci.yml`（后端 lint/typecheck/pytest、前端 typecheck/vitest/e2e、docker build）。
 > 未做/保持现状：`usage` 的 `cost_usd` 暂记 0（单价随厂商变动，未内置价目表）；限流是单进程内存实现，多 worker 时需换成共享存储；真实模型链路仍需在有 API Key 的环境实测。
 > 清理：旧版 Node 实现（`server/`、`web/`、根目录 `package.json`）已删除，仓库只保留 FastAPI + Vue 一套代码；需要对照迁移前实现时见 git 历史 `380a1ab`。
+> 旧版功能回迁：原 Node 版在 `dccf3d0` 里有的「模型管理、正文评审、选题推荐」已 1:1 移植到 FastAPI + Vue —— 后端 `services/models_admin.py` + `api/models.py`、`pipeline/review.py`（`review` job 步骤，8 项规则检查 + `reviewer` 角色独立打分）、`pipeline/topics.py` + `api/topics.py`；前端 `components/ModelAdminPanel.vue`（设置页）、`StepContent.vue` 的评审卡片、`HomeView.vue` 的选题推荐（`ui.openNewTopic(prefill)` 带入新建弹窗）。`config/models.json` 与 `.env` 的读写路径可通过 `app.state.model_admin` 注入，测试与 E2E 都使用临时副本，不触碰仓库文件。
+> E2E 补充：`e2e/workbench.spec.ts` 还覆盖首页选题推荐与预填新建、正文步骤的评审卡片（打分/维度/问题/规则检查）、设置页模型管理（切角色模型并刷新侧栏、测试连接并缓存模型候选、校验并增删供应商）。`backend/tests/e2e_app.py` 对模型管理使用临时 `ModelAdmin` 副本，假 `test_provider` 不触网。
 
 ## 10. 暂缓项（需要时再加）
 

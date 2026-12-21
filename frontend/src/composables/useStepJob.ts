@@ -1,7 +1,7 @@
 import { useJobStore, JobCanceledError } from '../stores/job'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
-import type { StepKey } from '../types/project'
+import type { JobStep } from '../types/project'
 
 /** 跑一个步骤任务：统一处理 busy、进度、报错，成功后刷新当前项目与列表 */
 export function useStepJob() {
@@ -10,7 +10,7 @@ export function useStepJob() {
   const ui = useUiStore()
 
   async function runStep(
-    step: StepKey,
+    step: JobStep,
     params: Record<string, unknown> = {},
   ): Promise<boolean> {
     const project = projects.current

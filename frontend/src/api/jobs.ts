@@ -1,9 +1,9 @@
 import { apiGet, apiSend } from './client'
-import type { JobInfo, StepJobResponse, StepKey } from '../types/project'
+import type { JobInfo, JobStep, StepJobResponse } from '../types/project'
 
 export function startStep(
   projectId: string,
-  step: StepKey,
+  step: JobStep,
   params: Record<string, unknown> = {},
 ): Promise<StepJobResponse> {
   return apiSend<StepJobResponse>(

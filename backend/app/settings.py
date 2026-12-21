@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     api_port: int = 8001
     config_path: Path = ROOT / "config" / "models.json"
+    # 模型管理写入密钥的目标文件
+    env_path: Path = ROOT / ".env"
     data_dir: Path = ROOT / "data"
     frontend_dist: Path = ROOT / "frontend" / "dist"
     log_level: str = "INFO"

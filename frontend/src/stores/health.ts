@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { getHealth } from '../api/health'
-import type { HealthResponse } from '../types/health'
+import type { HealthResponse, RoleStatus } from '../types/health'
 
 export const useHealthStore = defineStore('health', () => {
   const data = ref<HealthResponse | null>(null)
@@ -20,5 +20,11 @@ export const useHealthStore = defineStore('health', () => {
     }
   }
 
-  return { data, loading, error, load }
+  /** 模型管理保存后，用接口返回的角色状态就地刷新侧栏 */
+  function applyRoles(roles: RoleStatus[]): void {
+    if (!data.value || !roles) return
+    data.value.roles = roles
+  }
+
+  return { data, loading, error, load, applyRoles }
 })

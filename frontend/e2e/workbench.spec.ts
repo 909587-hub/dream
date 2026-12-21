@@ -27,6 +27,56 @@ test('new-topic modal: validates empty topic, cancel and Esc close it', async ({
   await expect(page.getByTestId('new-topic-modal')).toBeHidden()
 })
 
+
+test('home topic recommendation: suggests topics and prefills the new-topic modal', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.getByTestId('home-empty')).toBeVisible()
+
+  // 不填行业直接搜索 → 提示
+  await page.getByTestId('suggest-topics').click()
+  await expect(page.getByTestId('toast')).toHaveText('请先选择或输入一个行业')
+  await expect(page.getByTestId('toast')).toHaveClass(/err/)
+
+  await page.getByTestId('industry-input').fill('人工智能')
+  await page.getByTestId('suggest-topics').click()
+  await expect(page.getByTestId('topic-list')).toBeVisible()
+  await expect(page.getByTestId('topic-list')).toContainText('人工智能 · 最新选题推荐')
+  await expect(page.getByTestId('topic-list')).toContainText('基于 3 条实时检索资料')
+  await expect(page.getByTestId('topic-item')).toHaveCount(3)
+
+  const first = page.getByTestId('topic-item').first()
+  await expect(first).toContainText('人工智能：近期值得关注的三个变化')
+  await expect(first).toContainText('切入角度：趋势梳理')
+  await expect(first).toContainText('E2E 假数据：多条检索结果指向同一趋势')
+  await expect(first.locator('.tag')).toHaveCount(2)
+  await expect(first.locator('.rec-src')).toHaveCount(2)
+  await expect(first.locator('.rec-src .cat').first()).toHaveText('权威新闻')
+  await expect(first.locator('.rec-src a').first()).toHaveAttribute(
+    'href',
+    'https://example.com/topic/1',
+  )
+
+  // 「用这个选题」带入新建弹窗的选题和补充要求
+  await page.getByTestId('use-topic-0').click()
+  await expect(page.getByTestId('new-topic-modal')).toBeVisible()
+  await expect(page.getByTestId('topic-input')).toHaveValue('人工智能：近期值得关注的三个变化')
+  const notes = await page.getByTestId('notes-input').inputValue()
+  expect(notes).toContain('切入角度：趋势梳理')
+  expect(notes).toContain('选题理由：E2E 假数据：多条检索结果指向同一趋势')
+  expect(notes).toContain('参考来源：')
+  expect(notes).toContain('- 人工智能行业最新动态一 https://example.com/topic/1')
+  expect(notes).toContain('- 人工智能行业最新动态二 https://example.com/topic/2')
+  await page.getByTestId('cancel-topic').click()
+  await expect(page.getByTestId('new-topic-modal')).toBeHidden()
+
+  // 取消后再用普通入口新建：不带上次的预填（上次内容仍保留在弹窗里属于既有行为）
+  await page.getByTestId('home-new-topic').click()
+  await expect(page.getByTestId('new-topic-modal')).toBeVisible()
+  await page.getByTestId('cancel-topic').click()
+})
+
 test('main flow: create → research → outline → content → illustrate → layout → cover → export → reload → delete', async ({
   page,
 }) => {
@@ -101,6 +151,22 @@ test('main flow: create → research → outline → content → illustrate → 
   await expect(page.getByTestId('article-section').first().locator('.wordtag')).toBeVisible()
   await expect(page.getByTestId('article-section').nth(2)).toContainText('新章节')
   await expect(page.getByTestId('workbench-title')).toHaveText(editedTitle)
+
+  // ---------- 正文评审（参考） ----------
+  await expect(page.getByTestId('review-card')).toBeVisible()
+  await expect(page.getByTestId('run-review')).toHaveText('评审打分（参考）')
+  await page.getByTestId('run-review').click()
+  await expect(page.getByTestId('review-score')).toHaveText('4')
+  await expect(page.getByTestId('run-review')).toHaveText('重新评审')
+  await expect(page.getByTestId('review-model')).toHaveText('ark / e2e-reviewer')
+  await expect(page.getByTestId('review-summary')).toContainText('整体及格')
+  await expect(page.getByTestId('review-dimension')).toHaveCount(2)
+  await expect(page.getByTestId('review-dimensions')).toContainText('自然度/人味')
+  await expect(page.getByTestId('review-strengths')).toContainText('开头切题')
+  await expect(page.getByTestId('review-issues')).toContainText('建议：补一个具体数字')
+  await expect(page.getByTestId('review-rules-title')).toContainText('规则检查')
+  await expect(page.getByTestId('review-rule-dashes')).toHaveClass(/ok/)
+  await expect(page.getByTestId('review-note')).toContainText('分数仅作参考')
 
   await page.getByTestId('next-illustrate').click()
   await expect(page.getByTestId('run-illustrate')).toBeVisible()
@@ -287,13 +353,51 @@ test('home lists recent projects and settings shows model/search/catalog details
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: '模型与服务' })).toBeVisible()
 
-  const roles = page.locator('.kv').first()
-  await expect(roles).toContainText('大纲生成')
-  await expect(roles).toContainText('正文写作')
-  await expect(roles).toContainText('✓ 就绪')
-  await expect(roles).not.toContainText('✗ 未就绪')
+  // ---------- 模型管理（读写临时配置副本，不影响仓库文件） ----------
+  await expect(page.getByTestId('model-admin')).toBeVisible()
+  await expect(page.getByTestId('role-row-research')).toContainText('资料搜集（需联网）')
+  await expect(page.getByTestId('role-row-outline')).toContainText('大纲生成')
+  await expect(page.getByTestId('role-row-writer')).toContainText('正文写作')
+  await expect(page.getByTestId('role-provider-research')).toHaveValue('ark')
+  await expect(page.getByTestId('role-model-research')).toHaveValue('doubao-seed-2-1-pro-260915')
+  await expect(page.getByTestId('role-row-research').locator('.st')).toHaveClass(/ok/)
+  await expect(page.getByTestId('provider-card-ark')).toContainText('密钥来自环境变量 ARK_API_KEY')
+  // 被角色占用的供应商不能删除
+  await expect(page.getByTestId('provider-delete-ark')).toBeDisabled()
 
-  const search = page.locator('.kv').nth(1)
+  // 切换角色模型 → 写入临时配置并刷新侧栏健康状态
+  await page.getByTestId('role-model-reviewer').fill('e2e-reviewer-2')
+  await page.getByTestId('role-save-reviewer').click()
+  await expect(page.getByTestId('toast')).toHaveText('已切换 正文评审（参考打分）：ark / e2e-reviewer-2')
+  await expect(page.getByTestId('health-panel')).toContainText('e2e-reviewer-2')
+
+  // 测试供应商连通性（E2E 后端返回假模型列表，不触网）
+  await page.getByTestId('provider-test-ark').click()
+  const result = page.getByTestId('provider-result-ark')
+  await expect(result).toHaveClass(/ok/)
+  await expect(result).toHaveText('连接正常，返回 2 个模型（如 e2e-model-a、e2e-model-b）')
+  // 返回的模型进入角色模型输入框的候选
+  await expect(page.locator('#mm-dl-research option')).toHaveCount(2)
+
+  // 新增供应商 → 校验 → 保存（写入临时 .env）→ 删除
+  await page.getByTestId('add-provider').click()
+  await expect(page.getByTestId('toast')).toHaveText('请填写供应商标识')
+  await page.getByTestId('new-provider-name').fill('e2e-prov')
+  await page.getByTestId('new-provider-label').fill('E2E 供应商')
+  await page.getByTestId('new-provider-url').fill('https://e2e.test/v1')
+  await page.getByTestId('new-provider-key').fill('sk-e2e-test')
+  await page.getByTestId('add-provider').click()
+  await expect(page.getByTestId('toast')).toHaveText('已添加供应商')
+  const newCard = page.getByTestId('provider-card-e2e-prov')
+  await expect(newCard).toContainText('E2E 供应商')
+  await expect(newCard).toContainText('密钥来自环境变量 PROVIDER_E2E_PROV_API_KEY')
+  await expect(newCard).not.toContainText('sk-e2e-test')
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByTestId('provider-delete-e2e-prov').click()
+  await expect(page.getByTestId('toast')).toHaveText('已删除供应商 e2e-prov')
+  await expect(page.getByTestId('provider-card-e2e-prov')).toHaveCount(0)
+
+  const search = page.locator('.kv').first()
   await expect(search).toContainText('方舟联网搜索')
   await expect(search).toContainText('? 待实测')
   await expect(search).toContainText('离线占位')

@@ -17,12 +17,17 @@ const topicInput = ref<HTMLInputElement | null>(null)
 const creating = ref(false)
 
 watch(
-  () => ui.newTopicOpen,
-  async (open) => {
+  () => [ui.newTopicOpen, ui.newTopicPrefill] as const,
+  async ([open]) => {
     if (!open) return
+    if (ui.newTopicPrefill) {
+      topic.value = ui.newTopicPrefill.topic ?? ''
+      notes.value = ui.newTopicPrefill.notes ?? ''
+    }
     await nextTick()
     topicInput.value?.focus()
   },
+  { immediate: true },
 )
 
 async function create(): Promise<void> {

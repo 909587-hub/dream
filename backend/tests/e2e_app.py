@@ -9,19 +9,24 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+from pathlib import Path
 from typing import Any
 
 # 必须在导入 app.* 之前设置：settings 在导入时读取环境变量
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="dream-e2e-"))
 os.environ.setdefault("ARK_API_KEY", "e2e-dummy-key")
 
+from app.errors import NotFoundError  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.pipeline import content as content_pipeline  # noqa: E402
 from app.pipeline import cover as cover_pipeline  # noqa: E402
 from app.pipeline import illustrate as illustrate_pipeline  # noqa: E402
 from app.pipeline import outline as outline_pipeline  # noqa: E402
 from app.pipeline import research as research_pipeline  # noqa: E402
+from app.pipeline import review as review_pipeline  # noqa: E402
+from app.pipeline import topics as topics_pipeline  # noqa: E402
 from app.pipeline.common import noop, report  # noqa: E402
+from app.services.models_admin import ModelAdmin  # noqa: E402
 from app.settings import get_settings  # noqa: E402
 
 
@@ -362,10 +367,155 @@ async def fake_cover(
     }
 
 
+# ---------- 正文评审（参考） ----------
+
+
+async def fake_review(
+    article: dict[str, Any],
+    outline: dict[str, Any] | None = None,
+    research: dict[str, Any] | None = None,
+    on_progress: Any = noop,
+) -> dict[str, Any]:
+    await report(on_progress, {"stage": "rules", "message": "正在做规则检查…"})
+    rules = review_pipeline.run_rule_checks(article, outline=outline, research=research)
+    await report(on_progress, {"stage": "judge", "message": "正在调用评审模型 e2e-reviewer 打分…"})
+    await asyncio.sleep(0.15)
+    await report(on_progress, {"stage": "judge", "message": "评审完成"})
+    return {
+        "generatedAt": "2026-12-21T00:00:00.000Z",
+        "words": rules["words"],
+        "model": {"role": "reviewer", "provider": "ark", "model": "e2e-reviewer"},
+        "rules": rules,
+        "judge": {
+            "overall": 4,
+            "dimensions": [
+                {
+                    "key": "naturalness",
+                    "label": "自然度/人味",
+                    "score": 4,
+                    "reason": "读起来像人写的",
+                },
+                {
+                    "key": "substance",
+                    "label": "信息量与具体性",
+                    "score": 3,
+                    "reason": "还可以再多一点数据",
+                },
+            ],
+            "strengths": ["开头切题", "引用标注清楚"],
+            "issues": [
+                {
+                    "quote": "这是第二段正文",
+                    "problem": "这一段的论据比较空泛",
+                    "suggestion": "补一个具体数字",
+                }
+            ],
+            "summary": "整体及格，结构清楚，可以再补充细节。",
+        },
+        "judgeError": "",
+        "note": review_pipeline.REVIEW_NOTE,
+    }
+
+
+# ---------- 首页选题推荐 ----------
+
+
+async def fake_topic_suggest(industry: str) -> dict[str, Any]:
+    ind = str(industry or "").strip()
+    if not ind:
+        raise ValueError("请先选择或输入一个行业")
+    sources = [
+        {
+            "title": f"{ind}行业最新动态一",
+            "url": "https://example.com/topic/1",
+            "snippet": "E2E 假检索摘要一",
+            "site": "example.com",
+            "date": "2026-12-01",
+            "category": "权威新闻",
+            "index": 0,
+        },
+        {
+            "title": f"{ind}行业最新动态二",
+            "url": "https://example.com/topic/2",
+            "snippet": "E2E 假检索摘要二",
+            "site": "example.com",
+            "date": "2026-12-05",
+            "category": "官方网站",
+            "index": 1,
+        },
+        {
+            "title": f"{ind}行业最新动态三",
+            "url": "https://example.com/topic/3",
+            "snippet": "E2E 假检索摘要三",
+            "site": "example.com",
+            "category": "社交平台",
+            "index": 2,
+        },
+    ]
+    await asyncio.sleep(0.1)
+    return {
+        "industry": ind,
+        "topics": [
+            {
+                "title": f"{ind}：近期值得关注的三个变化",
+                "angle": "趋势梳理",
+                "reason": "E2E 假数据：多条检索结果指向同一趋势",
+                "keywords": [ind, "趋势"],
+                "sourceIndexes": [0, 1],
+            },
+            {
+                "title": f"{ind}背后的成本账",
+                "angle": "成本结构",
+                "reason": "E2E 假数据：读者关心谁在买单",
+                "keywords": ["成本"],
+                "sourceIndexes": [1],
+            },
+            {
+                "title": f"{ind}下一阶段的竞争焦点",
+                "angle": "竞争格局",
+                "reason": "E2E 假数据：两家头部厂商同期动作",
+                "keywords": [],
+                "sourceIndexes": [2],
+            },
+        ],
+        "sources": sources,
+        "degraded": False,
+        "note": "",
+        "generatedAt": "2026-12-21T00:00:00.000Z",
+    }
+
+
+# ---------- 模型管理：只碰临时配置，不测试真实连通性 ----------
+
+
+async def fake_test_provider(self: ModelAdmin, name: str) -> dict[str, Any]:
+    cfg = self.load_config()
+    if name not in cfg.providers:
+        raise NotFoundError("供应商不存在")
+    return {
+        "ok": True,
+        "status": 200,
+        "count": 2,
+        "models": ["e2e-model-a", "e2e-model-b"],
+    }
+
+
+def _isolated_model_admin() -> ModelAdmin:
+    """模型管理读写临时副本：E2E 不修改仓库里的 config/models.json 和 .env。"""
+    tmp = Path(tempfile.mkdtemp(prefix="dream-e2e-config-"))
+    config = tmp / "models.json"
+    config.write_text(get_settings().config_path.read_text(encoding="utf-8"), encoding="utf-8")
+    return ModelAdmin(config, tmp / ".env")
+
+
 research_pipeline.run_research = fake_research
 outline_pipeline.run_outline = fake_outline
 content_pipeline.run_content = fake_content
 illustrate_pipeline.run_illustrate = fake_illustrate
 cover_pipeline.run_cover = fake_cover
+review_pipeline.run_review = fake_review
+topics_pipeline.run_topic_suggest = fake_topic_suggest
+ModelAdmin.test_provider = fake_test_provider  # type: ignore[method-assign]
 
 app = create_app(retry_base_delay=0.05, poll_interval=0.05)
+app.state.model_admin = _isolated_model_admin()

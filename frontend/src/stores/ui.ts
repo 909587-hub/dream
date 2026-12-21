@@ -6,10 +6,17 @@ export interface ToastState {
   isErr: boolean
 }
 
+export interface TopicPrefill {
+  topic?: string
+  notes?: string
+}
+
 export const useUiStore = defineStore('ui', () => {
   const toast = ref<ToastState | null>(null)
   const lightboxSrc = ref<string | null>(null)
   const newTopicOpen = ref(false)
+  /** 从选题推荐带入新建弹窗的预填内容；普通「新建选题」时为 null */
+  const newTopicPrefill = ref<TopicPrefill | null>(null)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function notify(message: string, isErr = false): void {
@@ -28,18 +35,20 @@ export const useUiStore = defineStore('ui', () => {
     lightboxSrc.value = null
   }
 
-  function openNewTopic(): void {
+  function openNewTopic(prefill?: TopicPrefill): void {
+    newTopicPrefill.value = prefill ?? null
     newTopicOpen.value = true
   }
 
   function closeNewTopic(): void {
     newTopicOpen.value = false
+    newTopicPrefill.value = null
   }
 
   /** Esc：优先关弹层，其次关图片预览 */
   function escape(): void {
     if (newTopicOpen.value) {
-      newTopicOpen.value = false
+      closeNewTopic()
       return
     }
     lightboxSrc.value = null
@@ -49,6 +58,7 @@ export const useUiStore = defineStore('ui', () => {
     toast,
     lightboxSrc,
     newTopicOpen,
+    newTopicPrefill,
     notify,
     openLightbox,
     closeLightbox,

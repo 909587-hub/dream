@@ -89,8 +89,8 @@ function openProject(id: string): void {
       <div v-else-if="health.error" class="hint err">{{ health.error }}</div>
       <div v-else class="hint">正在检查后端…</div>
       <div class="hint">
-        改模型请编辑 <code>config/models.json</code> ·
-        <router-link class="hint-link" to="/settings">详情</router-link>
+        <router-link class="hint-link" to="/settings">模型管理</router-link>
+        · 改角色 / 供应商 / 密钥
       </div>
     </div>
   </aside>

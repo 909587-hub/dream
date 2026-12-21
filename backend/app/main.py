@@ -20,15 +20,18 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-import app.pipeline.handlers  # noqa: F401 — 导入即注册六步 handler
+import app.pipeline.handlers  # noqa: F401 — 导入即注册六步 handler（含正文评审）
 from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
+from app.api.models import router as models_router
 from app.api.pipeline import router as pipeline_router
 from app.api.projects import router as projects_router
+from app.api.topics import router as topics_router
 from app.api.usage import router as usage_router
 from app.db import init_db, reset_db, run_migrations
 from app.errors import AppError
 from app.logging_setup import configure_logging, request_id_var
+from app.services.models_admin import ModelAdmin
 from app.services.rate_limit import RateLimiter
 from app.settings import get_settings
 from app.workers.runner import JobRunner
@@ -162,6 +165,7 @@ def create_app(
     app.state.retry_base_delay = retry_base_delay
     app.state.poll_interval = poll_interval
     app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute)
+    app.state.model_admin = ModelAdmin(settings.config_path, settings.env_path)
     _register_request_context(app)
     _register_error_handlers(app)
 
@@ -170,6 +174,8 @@ def create_app(
     app.include_router(jobs_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api")
     app.include_router(usage_router, prefix="/api")
+    app.include_router(models_router, prefix="/api")
+    app.include_router(topics_router, prefix="/api")
 
     assets_dir = settings.data_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
