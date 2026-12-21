@@ -43,6 +43,7 @@ export function createProject({ topic, notes = '', requirements = {} }) {
     illustrations: null,
     layout: null,
     cover: null,
+    review: null, // 正文评审（参考）：规则检查 + 评审模型打分
   };
   save(project);
   return project;
@@ -108,5 +109,7 @@ export function invalidateFrom(project, step) {
   const order = STEPS.indexOf(step);
   if (order < 0) return project;
   for (const s of STEPS.slice(order + 1)) project[STEP_FIELD[s]] = null;
+  // 正文或其上游变了，基于旧正文的评审也失效
+  if (order <= STEPS.indexOf('content')) project.review = null;
   return project;
 }

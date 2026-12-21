@@ -22,7 +22,8 @@
     <div class="side-foot">
       <div class="side-title">模型配置</div>
       <div id="health" class="health"></div>
-      <div class="hint">改模型请编辑 <code>config/models.json</code></div>
+      <button class="btn ghost sm block" id="modelsBtn" style="margin-top:8px">模型管理…</button>
+      <div class="hint">可在界面切换供应商/模型，也可直接编辑 <code>config/models.json</code></div>
     </div>
   </aside>
 
@@ -31,23 +32,28 @@
       <h2>从一个选题开始</h2>
       <p>搜集资料 → 生成大纲 → 撰写正文 → 章节配图 → 排版 → 封面</p>
       <button class="btn primary" id="newBtn2">新建选题</button>
+      <div class="rec" id="homeRec"></div>
     </div>
 
     <div class="work" id="work" hidden>
-      <header class="topbar">
-        <div class="topic">
-          <h2 id="wTitle"></h2>
-          <div class="sub" id="wSub"></div>
-        </div>
-        <div class="topacts">
-          <a class="btn ghost" id="previewBtn" target="_blank">预览</a>
-          <a class="btn ghost" id="expMd">导出 MD</a>
-          <a class="btn ghost" id="expHtml">导出 HTML</a>
-          <button class="btn ghost danger" id="delBtn">删除</button>
-        </div>
-      </header>
+      <!-- 顶栏和步骤条包在一个 sticky 容器里：顶栏高度会随标题换行变化，
+           各自 sticky 用固定 top 值会让步骤条钻到顶栏下面被盖住 -->
+      <div class="head">
+        <header class="topbar">
+          <div class="topic">
+            <h2 id="wTitle"></h2>
+            <div class="sub" id="wSub"></div>
+          </div>
+          <div class="topacts">
+            <a class="btn ghost" id="previewBtn" target="_blank">预览</a>
+            <a class="btn ghost" id="expMd">导出 MD</a>
+            <a class="btn ghost" id="expHtml">导出 HTML</a>
+            <button class="btn ghost danger" id="delBtn">删除</button>
+          </div>
+        </header>
 
-      <nav class="steps" id="steps"></nav>
+        <nav class="steps" id="steps"></nav>
+      </div>
 
       <section class="panel" id="panel"></section>
     </div>
@@ -74,6 +80,17 @@
     <div class="sheet-acts">
       <button class="btn" id="mCancel">取消</button>
       <button class="btn primary" id="mOk">创建</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="mmModal" hidden>
+  <div class="sheet wide">
+    <h3>模型管理</h3>
+    <p class="desc">每个角色可以单独选择供应商和模型；密钥只写进 <code>.env</code>，不会保存到配置文件，也不会回显。</p>
+    <div id="mmBody" class="mm-body"></div>
+    <div class="sheet-acts">
+      <button class="btn" id="mmClose">关闭</button>
     </div>
   </div>
 </div>

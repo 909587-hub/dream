@@ -3,10 +3,13 @@
 
 import { auditRoles, config } from './config.js';
 import { normalizeOutline } from './pipeline/outline.js';
-import { countWords } from './pipeline/content.js';
+import { countWords, applySectionEdit } from './pipeline/content.js';
 import { runLayout } from './pipeline/layout.js';
+import { buildPrompt as buildCoverPrompt } from './pipeline/cover.js';
 import { imageSize } from './providers/scrape.js';
 import { searchStatus } from './providers/search.js';
+import { runRuleChecks } from './pipeline/review.js';
+import { getModelsView, updateRole, saveProvider, deleteProvider, testProvider } from './models.js';
 
 let pass = 0;
 let fail = 0;
@@ -22,7 +25,22 @@ for (const r of roles) {
   console.log(`  ${r.ready ? '✓' : '✗'} ${r.role.padEnd(11)} ${r.provider}/${r.model} ${r.ready ? '' : `— ${r.reason}`}`);
 }
 ok('六个角色全部声明', Object.keys(config.roles).length === 5 || Object.keys(config.roles).length >= 5);
+ok('评审角色 reviewer 已声明', Boolean(config.roles.reviewer));
 ok('至少一个角色凭证就绪', roles.some((r) => r.ready));
+
+console.log('\n模型管理');
+const mv = getModelsView();
+ok('模型视图包含全部角色', mv.roles.length === Object.keys(config.roles).length);
+ok('模型视图包含全部供应商', Object.keys(mv.providers).length === Object.keys(config.providers).length);
+ok('模型视图不回显密钥', !/sk-[A-Za-z0-9]{8,}/.test(JSON.stringify(mv)));
+const throwsAsync = async (fn) => { try { await fn(); return false; } catch { return true; } };
+ok('未知角色拒绝', (() => { try { updateRole('nope', { model: 'x' }); return false; } catch { return true; } })());
+ok('空模型名拒绝', (() => { try { updateRole('writer', { model: '  ' }); return false; } catch { return true; } })());
+ok('未知供应商拒绝', (() => { try { updateRole('writer', { provider: 'nope' }); return false; } catch { return true; } })());
+ok('非法供应商标识拒绝', (() => { try { saveProvider('Bad Name', { baseUrl: 'https://x.test' }); return false; } catch { return true; } })());
+ok('非法 baseUrl 拒绝', (() => { try { saveProvider('x', { baseUrl: 'ftp://x' }); return false; } catch { return true; } })());
+ok('删除使用中的供应商拒绝', (() => { try { deleteProvider('ark'); return false; } catch { return true; } })());
+ok('测试未知供应商拒绝', await throwsAsync(() => testProvider('nope')));
 
 console.log('\n搜索链路');
 for (const s of await searchStatus()) {
@@ -50,6 +68,58 @@ ok('空大纲报错', threw);
 console.log('\n字数统计');
 ok('中英混排', countWords('你好世界 hello world') === 4 + 2, String(countWords('你好世界 hello world')));
 
+console.log('\n正文按节编辑');
+const art = {
+  sections: [
+    { id: 's1', heading: '第一节', markdown: '## 第一节\n\n旧内容', words: 7 },
+    { id: 's2', heading: '第二节', markdown: '## 第二节\n\n第二节内容', words: 8 },
+  ],
+  markdown: '',
+  words: 0,
+};
+applySectionEdit(art, 's1', '## 新标题\n\n改过的正文');
+ok('只改目标节', art.sections[0].markdown.includes('改过的正文') && art.sections[1].markdown.includes('第二节内容'));
+ok('字数重算', art.sections[0].words === countWords('## 新标题\n\n改过的正文') && art.words === countWords(art.sections.map((s) => s.markdown).join('\n\n')));
+ok('标题同步', art.sections[0].heading === '新标题');
+let threwEdit = false;
+try { applySectionEdit(art, 's1', '   '); } catch { threwEdit = true; }
+ok('空正文拒绝', threwEdit);
+threwEdit = false;
+try { applySectionEdit(art, 'nope', 'x'); } catch { threwEdit = true; }
+ok('不存在的章节拒绝', threwEdit);
+
+console.log('\n正文规则检查');
+const rvArticle = {
+  sections: [
+    {
+      id: 's1', heading: '一、测试：冒号标题', sourceIndexes: [0],
+      markdown: '## 一、测试：冒号标题\n\n综上所述，这是一个测试段落，内容比较长一些用来触发跨节检查的重复检测逻辑。\n\n但完整数据尚未公开，目前的结论仍取决于后续审计。',
+    },
+    {
+      id: 's2', heading: '第二节', sourceIndexes: [0],
+      markdown: '## 第二节\n\n综上所述，这是一个测试段落，内容比较长一些用来触发跨节检查的重复检测逻辑。\n\n短段落[99]。',
+    },
+  ],
+};
+const rv = runRuleChecks({
+  article: rvArticle,
+  outline: { sections: [{ wordBudget: 20 }, { wordBudget: 20 }] },
+  research: { sources: [{ title: '来源' }] },
+});
+const rvItem = (k) => rv.items.find((x) => x.key === k);
+ok('检出套话', rvItem('cliche').level === 'warn' && rvItem('cliche').count >= 2);
+ok('检出中文序号/冒号标题', rvItem('headings').level === 'warn');
+ok('检出转折限定式收尾', rvItem('endings').count === 1 && rvItem('endings').examples.length === 1);
+ok('检出跨节重复片段', rvItem('duplication').level === 'warn' && rvItem('duplication').examples.length > 0);
+ok('检出越界引用与未标注章节', rvItem('citations').count >= 1 && /99/.test(rvItem('citations').examples.join('')));
+ok('字数与大概念一致', rv.words > 0 && rv.paragraphs >= 3);
+const rvClean = runRuleChecks({
+  article: { sections: [{ id: 's1', heading: '干净的标题', markdown: '## 干净的标题\n\n短句。\n\n这里有一段更长一些的具体描述，包含了足够的信息和细节，让段落长短出现明显变化，符合节奏要求[0]。\n\n还有一个中等长度的段落，讲述另一件具体的事情，字数适中，不重复。' }] },
+  outline: { sections: [{ wordBudget: 80 }] },
+  research: { sources: [{ title: '来源' }] },
+});
+ok('干净文章无提醒', rvClean.warns === 0, rvClean.items.filter((x) => x.level === 'warn').map((x) => x.key).join(','));
+
 console.log('\n排版');
 const layout = runLayout({
   article: {
@@ -76,6 +146,20 @@ ok('HTML 转义', !runLayout({
   article: { title: '<script>', words: 0, sections: [] },
   illustrations: null, research: null, options: {},
 }).html.includes('<script>'));
+
+console.log('\n封面文案');
+const cvPrompt = buildCoverPrompt({
+  brief: { concept: '概念', subject: '主体', scene: '', palette: '', mood: '', negative: '杂乱' },
+  style: { hint: '写实摄影' },
+  hasRef: false,
+  title: '测试标题',
+  summary: '这是摘要',
+});
+ok('封面 prompt 含标题', cvPrompt.includes('主标题（大号粗体、醒目）：测试标题'));
+ok('封面 prompt 含摘要', cvPrompt.includes('内容摘要（较小字号，一行或两行）：这是摘要'));
+ok('封面 prompt 仍禁止其他文字', cvPrompt.includes('严格禁止') && cvPrompt.includes('除上述主标题和内容摘要外'));
+const cvNoSummary = buildCoverPrompt({ brief: { concept: 'c', subject: 's', negative: '' }, style: { hint: '' }, hasRef: false, title: 'T', summary: '' });
+ok('无摘要时不输出摘要行', !cvNoSummary.includes('内容摘要（'));
 
 console.log('\n图片尺寸解析');
 const png = Buffer.alloc(32);

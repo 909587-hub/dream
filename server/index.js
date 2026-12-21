@@ -7,12 +7,16 @@ import { join, extname, normalize } from 'node:path';
 import { ROOT, auditRoles, config } from './config.js';
 import { searchStatus } from './providers/search.js';
 import * as store from './store.js';
+import * as tasks from './tasks.js';
 import { runResearch } from './pipeline/research.js';
 import { runOutline, normalizeOutline } from './pipeline/outline.js';
-import { runContent } from './pipeline/content.js';
+import { runContent, applySectionEdit } from './pipeline/content.js';
 import { runIllustrate } from './pipeline/illustrate.js';
 import { runLayout, themeList } from './pipeline/layout.js';
 import { runCover, styleList } from './pipeline/cover.js';
+import { runTopicSuggest } from './pipeline/topics.js';
+import { runReview } from './pipeline/review.js';
+import * as models from './models.js';
 
 const PORT = Number(process.env.PORT) || 5173;
 
@@ -44,6 +48,44 @@ async function api(req, res, path, url) {
     });
   }
 
+  // ---- 模型管理：角色切换供应商/模型，供应商维护 ----
+  if (path === '/api/models' && m === 'GET') {
+    return json(res, 200, models.getModelsView());
+  }
+  const roleM = /^\/api\/models\/roles\/([a-z0-9_-]+)$/i.exec(path);
+  if (roleM && m === 'PUT') {
+    const body = await readBody(req);
+    try {
+      return json(res, 200, { models: models.updateRole(roleM[1], body), roles: auditRoles() });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  const provM = /^\/api\/models\/providers\/([a-z0-9_-]+)$/i.exec(path);
+  if (provM && m === 'PUT') {
+    const body = await readBody(req);
+    try {
+      return json(res, 200, { models: models.saveProvider(provM[1], body), roles: auditRoles() });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  if (provM && m === 'DELETE') {
+    try {
+      return json(res, 200, { models: models.deleteProvider(provM[1]), roles: auditRoles() });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  const testM = /^\/api\/models\/providers\/([a-z0-9_-]+)\/test$/.exec(path);
+  if (testM && m === 'POST') {
+    try {
+      return json(res, 200, await models.testProvider(testM[1]));
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+
   if (path === '/api/projects' && m === 'GET') {
     return json(res, 200, { projects: store.listProjects() });
   }
@@ -53,6 +95,16 @@ async function api(req, res, path, url) {
     return json(res, 200, { project: store.createProject(body) });
   }
 
+  // 首页选题推荐：按行业实时检索最新动态
+  if (path === '/api/topics/suggest' && m === 'POST') {
+    const body = await readBody(req);
+    try {
+      return json(res, 200, await runTopicSuggest({ industry: body.industry }));
+    } catch (e) {
+      return json(res, 400, { error: e.message || String(e) });
+    }
+  }
+
   const pm = /^\/api\/projects\/([a-z0-9-]+)(\/.*)?$/i.exec(path);
   if (!pm) return json(res, 404, { error: '未知接口' });
 
@@ -60,6 +112,8 @@ async function api(req, res, path, url) {
   const sub = pm[2] || '';
 
   if (!sub && m === 'GET') return json(res, 200, { project: store.load(id) });
+  // 刷新页面后用它查后台任务是否还在跑
+  if (sub === '/task' && m === 'GET') return json(res, 200, { task: tasks.getRunning(id) });
   if (!sub && m === 'DELETE') {
     store.removeProject(id);
     return json(res, 200, { ok: true });
@@ -68,7 +122,7 @@ async function api(req, res, path, url) {
   // ---- 第 1 步：资料搜集 ----
   if (sub === '/research' && m === 'POST') {
     const p = store.load(id);
-    return stream(res, async (emit) => {
+    return stream(res, id, 'research', async (emit) => {
       const research = await runResearch({
         topic: p.topic,
         notes: p.notes,
@@ -84,7 +138,7 @@ async function api(req, res, path, url) {
   // ---- 第 2 步：大纲 ----
   if (sub === '/outline' && m === 'POST') {
     const p = store.load(id);
-    return stream(res, async (emit) => {
+    return stream(res, id, 'outline', async (emit) => {
       emit({ stage: 'outline', message: '正在生成大纲…' });
       p.outline = await runOutline({
         topic: p.topic,
@@ -111,9 +165,41 @@ async function api(req, res, path, url) {
   if (sub === '/content' && m === 'POST') {
     const p = store.load(id);
     if (!p.outline) return json(res, 400, { error: '请先生成大纲' });
-    return stream(res, async (emit) => {
+    return stream(res, id, 'content', async (emit) => {
       p.article = await runContent({ outline: p.outline, research: p.research, onProgress: emit });
       store.invalidateFrom(p, 'content');
+      store.save(p);
+      return { project: p };
+    });
+  }
+
+  // 人工修改某一节正文
+  const sm = /^\/content\/([^/]+)$/.exec(sub);
+  if (sm && m === 'PUT') {
+    const p = store.load(id);
+    if (!p.article) return json(res, 400, { error: '还没有正文' });
+    const body = await readBody(req);
+    try {
+      applySectionEdit(p.article, sm[1], body.markdown);
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+    store.invalidateFrom(p, 'content');
+    store.save(p);
+    return json(res, 200, { project: p });
+  }
+
+  // 正文评审（参考）：规则检查 + 独立评审模型打分
+  if (sub === '/review' && m === 'POST') {
+    const p = store.load(id);
+    if (!p.article) return json(res, 400, { error: '请先生成正文' });
+    return stream(res, id, 'review', async (emit) => {
+      p.review = await runReview({
+        article: p.article,
+        outline: p.outline,
+        research: p.research,
+        onProgress: emit,
+      });
       store.save(p);
       return { project: p };
     });
@@ -124,7 +210,7 @@ async function api(req, res, path, url) {
     const p = store.load(id);
     if (!p.article) return json(res, 400, { error: '请先生成正文' });
     const body = await readBody(req);
-    return stream(res, async (emit) => {
+    return stream(res, id, 'illustrate', async (emit) => {
       p.illustrations = await runIllustrate({
         article: p.article,
         outline: p.outline,
@@ -172,7 +258,7 @@ async function api(req, res, path, url) {
     const p = store.load(id);
     if (!p.article) return json(res, 400, { error: '请先生成正文' });
     const body = await readBody(req);
-    return stream(res, async (emit) => {
+    return stream(res, id, 'cover', async (emit) => {
       emit({ stage: 'brief', message: '正在读正文、提炼封面创意…' });
       p.cover = await runCover({
         article: p.article,
@@ -248,8 +334,14 @@ async function api(req, res, path, url) {
 
 // ---------- SSE ----------
 
-/** 把一个长任务包成 SSE：过程 emit progress，结束 emit done/error */
-function stream(res, task) {
+/** 把一个长任务包成 SSE：过程 emit progress，结束 emit done/error。
+ *  任务本身登记在 tasks 里，连接断开（刷新页面）不中断任务，重新进入项目可以接上进度。 */
+function stream(res, id, kind, work) {
+  const task = tasks.startTask(id, kind, work);
+  if (!task) {
+    return json(res, 409, { error: '该项目已有任务正在运行，请等待完成或刷新查看进度', running: true });
+  }
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache',
@@ -265,13 +357,19 @@ function stream(res, task) {
   // 心跳，防代理掐断长连接
   const beat = setInterval(() => !res.writableEnded && res.write(': ping\n\n'), 15_000);
 
-  return task((p) => send('progress', p))
-    .then((result) => send('done', result))
-    .catch((e) => send('error', { error: e.message || String(e) }))
-    .finally(() => {
+  const detach = tasks.attachTask(task, ({ event, data }) => {
+    send(event, data);
+    if (event === 'done' || event === 'error') {
       clearInterval(beat);
       res.end();
-    });
+    }
+  });
+
+  // 客户端断开（刷新/关页）只解绑这次 SSE，任务继续跑
+  res.on('close', () => {
+    clearInterval(beat);
+    detach();
+  });
 }
 
 // ---------- 工具 ----------

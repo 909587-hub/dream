@@ -68,6 +68,13 @@ const ARK_IMAGE_SYSTEM = `你是配图线索检索助手。请联网检索「含
 2. 强烈优先：官方网站新闻中心、主流新闻媒体报道页——这类页面的配图是可溯源的原图。
 3. 不要返回图库站、聚合站、社交媒体。`;
 
+const ARK_SOCIAL_SYSTEM = `你是舆情与社交平台动态检索助手。请联网检索社交平台上关于该话题的最新讨论、热帖与爆料，严格只返回 JSON：
+{"hits":[{"title":"标题","url":"完整原文链接","snippet":"80字以内摘要","site":"站点名","date":"YYYY-MM-DD 或空"}]}
+要求：
+1. url 必须是检索到的真实可访问的社交平台帖子或讨论页地址，不得编造。
+2. 优先微博、知乎、小红书、抖音、B站、微信公众号、X、Reddit 等平台上的高热度内容。
+3. 优先时效性强的内容，标注站点名与日期。`;
+
 async function arkSearch(query, { limit, intent }) {
   const r = resolveRole('research');
   if (!r.apiKey) throw new Error('research 角色缺少 API Key');
@@ -75,8 +82,11 @@ async function arkSearch(query, { limit, intent }) {
     throw new Error('research 角色未配置 web_search 工具');
   }
 
+  const system =
+    intent === 'image' ? ARK_IMAGE_SYSTEM : intent === 'social' ? ARK_SOCIAL_SYSTEM : ARK_SYSTEM;
+
   const { text, citations } = await complete('research', {
-    system: intent === 'image' ? ARK_IMAGE_SYSTEM : ARK_SYSTEM,
+    system,
     prompt: `检索：${query}\n返回不超过 ${limit} 条。`,
   });
 

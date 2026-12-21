@@ -30,10 +30,20 @@ const S = {
   p: null,
   health: null,
   step: 0,
-  busy: false,
+  busy: false, // 当前打开项目的运行状态（S.tasks 的镜像）
   progress: null,
+  tasks: {}, // 每个项目各自的任务进度：pid -> progress，项目之间互不干扰
   draft: null, // 大纲编辑草稿
+  editingSection: null, // 正在编辑的正文小节 id
+  editingText: null,
+  topicSug: { industry: '', loading: false, data: null, error: '' }, // 首页选题推荐
 };
+
+const INDUSTRIES = [
+  '人工智能', '半导体', '新能源汽车', '消费电子', '互联网', '航空航天',
+  '生物医药', '金融财经', '能源电力', '房地产', '智能制造', '文化娱乐',
+  '游戏', '美妆', '食品饮料', '旅游', '教育', '农业', '体育', '汽车',
+];
 
 // ---------- API ----------
 
@@ -57,7 +67,9 @@ async function sse(path, body, onProgress) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    throw new Error(d.error || `HTTP ${res.status}`);
+    const err = new Error(d.error || `HTTP ${res.status}`);
+    if (d.running) err.running = true;
+    throw err;
   }
 
   const reader = res.body.getReader();
@@ -116,24 +128,112 @@ function lightbox(src) {
 }
 $('#lightbox').addEventListener('click', () => ($('#lightbox').hidden = true));
 
-/** 跑一个长任务：统一处理 busy 状态、进度、报错 */
+/** 把 S.busy / S.progress 同步成"当前打开项目"的状态 */
+function syncBusy() {
+  const t = S.p?.id ? S.tasks[S.p.id] : null;
+  S.busy = Boolean(t);
+  S.progress = t || null;
+}
+
+function projectLabel(id) {
+  return S.projects.find((x) => x.id === id)?.title || '后台项目';
+}
+
+/** 跑一个长任务：按项目隔离 busy 状态、进度、报错 */
 async function run(fn) {
-  if (S.busy) return;
-  S.busy = true;
-  S.progress = { message: '正在启动…' };
+  const pid = S.p?.id;
+  if (!pid || S.tasks[pid]) return;
+  S.tasks[pid] = { message: '正在启动…' };
+  syncBusy();
+  renderProjectList();
   renderPanel();
+  let resumed = false;
   try {
     await fn((p) => {
-      S.progress = p;
-      renderProgress();
+      S.tasks[pid] = p || { message: '处理中…' };
+      if (S.p?.id === pid) {
+        S.progress = S.tasks[pid];
+        renderProgress();
+      }
     });
   } catch (e) {
-    toast(e.message, true);
+    if (e.running) {
+      // 已有后台任务在跑（比如另一个标签页或刷新前启动的），接上进度
+      resumed = true;
+      if (S.p?.id === pid) toast('该项目已有任务在运行，已接上进度');
+      await resumeTask(pid);
+    } else {
+      toast(S.p?.id === pid ? e.message : `${projectLabel(pid)}：${e.message}`, true);
+    }
   } finally {
-    S.busy = false;
-    S.progress = null;
+    if (!resumed) {
+      delete S.tasks[pid];
+      if (S.p?.id === pid) {
+        syncBusy();
+        render();
+      } else {
+        renderProjectList(); // 后台项目跑完，只刷新侧栏
+      }
+    }
+  }
+}
+
+// ---------- 后台任务续接 ----------
+
+const taskTimers = new Map(); // pid -> interval
+const TASK_STEP = { research: 0, outline: 1, content: 2, review: 2, illustrate: 3, cover: 5 };
+
+async function resumeTask(id) {
+  if (taskTimers.has(id)) return;
+  let task;
+  try {
+    task = (await api(`/projects/${id}/task`)).task;
+  } catch { return; }
+  if (!task) {
+    delete S.tasks[id];
+    if (S.p?.id === id) { syncBusy(); render(); }
+    return;
+  }
+
+  S.tasks[id] = task.progress || { message: '任务在后台运行中…' };
+  renderProjectList();
+  if (S.p?.id === id) {
+    if (TASK_STEP[task.kind] !== undefined) S.step = TASK_STEP[task.kind];
+    syncBusy();
     render();
   }
+
+  const timer = setInterval(async () => {
+    let t;
+    try {
+      t = (await api(`/projects/${id}/task`)).task;
+    } catch { /* 网络抖动，下次再试 */ return; }
+    if (t) {
+      S.tasks[id] = t.progress || S.tasks[id] || { message: '任务在后台运行中…' };
+      if (S.p?.id === id) {
+        S.progress = S.tasks[id];
+        renderProgress();
+      }
+      return;
+    }
+    clearInterval(timer);
+    taskTimers.delete(id);
+    delete S.tasks[id];
+    let project = null;
+    try {
+      project = (await api(`/projects/${id}`)).project;
+      await loadProjects();
+    } catch { /* 忽略 */ }
+    if (S.p?.id === id) {
+      if (project) S.p = project;
+      syncBusy();
+      render();
+      toast('后台任务已完成');
+    } else {
+      renderProjectList();
+    }
+  }, 1500);
+  taskTimers.set(id, timer);
 }
 
 function renderProgress() {
@@ -141,7 +241,7 @@ function renderProgress() {
   if (!box || !S.progress) return;
   const p = S.progress;
   const n = p.total ? ` (${(p.index ?? 0) + 1}/${p.total})` : '';
-  box.querySelector('span').textContent = (p.message || '处理中…') + n;
+  box.querySelector('.msg').textContent = (p.message || '处理中…') + n;
 }
 
 // ---------- 启动 ----------
@@ -161,6 +261,7 @@ async function loadProjects() {
   try {
     S.projects = (await api('/projects')).projects;
   } catch { S.projects = []; }
+  renderProjectList();
 }
 
 function renderHealth() {
@@ -195,6 +296,230 @@ function renderHealth() {
   );
 }
 
+// ---------- 模型管理 ----------
+
+const MM = { view: null, modelCache: {}, newProv: null };
+
+async function openModels() {
+  try {
+    MM.view = await api('/models');
+  } catch (e) {
+    return toast(`读取模型配置失败：${e.message}`, true);
+  }
+  $('#mmModal').hidden = false;
+  renderModels();
+}
+
+function applyHealthRoles(roles) {
+  if (!S.health || !roles) return;
+  S.health.roles = roles;
+  renderHealth();
+}
+
+function modelOptions(provider) {
+  return MM.modelCache[provider] || [];
+}
+
+function renderModels() {
+  const box = $('#mmBody');
+  box.innerHTML = '';
+  const v = MM.view;
+  if (!v) return;
+  const providers = Object.values(v.providers);
+
+  // 角色：切换供应商 / 模型
+  box.append(el('div', { class: 'mm-h' }, '角色 → 供应商 / 模型'));
+  for (const r of v.roles) {
+    const provSel = el('select', { class: 'mm-prov' },
+      ...providers.map((p) => el('option', {
+        value: p.name,
+        ...(p.name === r.provider ? { selected: 'selected' } : {}),
+      }, `${p.label}（${p.name}）`)),
+    );
+
+    const dlId = `mm-dl-${r.name}`;
+    const dl = el('datalist', { id: dlId });
+    const fillDl = (prov) => {
+      dl.innerHTML = '';
+      for (const m of modelOptions(prov)) dl.append(el('option', { value: m }));
+    };
+    fillDl(r.provider);
+    provSel.addEventListener('change', () => fillDl(provSel.value));
+
+    const modelInput = el('input', { value: r.model, list: dlId, placeholder: '模型 ID' });
+
+    const saveBtn = el('button', { class: 'btn sm' }, '保存');
+    saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      try {
+        const d = await api(`/models/roles/${r.name}`, {
+          method: 'PUT',
+          body: { provider: provSel.value, model: modelInput.value.trim() },
+        });
+        MM.view = d.models;
+        applyHealthRoles(d.roles);
+        renderModels();
+        toast(`已切换 ${r.label}：${provSel.value} / ${modelInput.value.trim()}`);
+      } catch (e) {
+        toast(e.message, true);
+        saveBtn.disabled = false;
+      }
+    });
+
+    box.append(el('div', { class: 'mm-role', title: r.reason || '' },
+      el('div', { class: 'mm-rl' },
+        el('b', {}, r.label),
+        el('span', { class: 'mm-rk' }, `${r.name}${r.api ? ` · ${r.api}` : ''}`),
+      ),
+      provSel,
+      modelInput,
+      dl,
+      el('span', { class: `st ${r.ready ? 'ok' : 'no'} mm-st` }, r.ready ? '✓' : '✗'),
+      saveBtn,
+    ));
+  }
+
+  // 供应商：地址、类型、密钥、连通性
+  box.append(el('div', { class: 'mm-h' }, '供应商'));
+  for (const p of providers) {
+    const usedBy = v.roles.filter((r) => r.provider === p.name).map((r) => r.label || r.name);
+
+    const labelIn = el('input', { value: p.label, placeholder: '显示名称' });
+    const kindSel = el('select', {},
+      ...v.kinds.map((k) => el('option', { value: k, ...(k === p.kind ? { selected: 'selected' } : {}) }, k === 'anthropic' ? 'anthropic（Messages API）' : 'openai（OpenAI 兼容）')));
+    const urlIn = el('input', { value: p.baseUrl, placeholder: 'https://…/v1' });
+    const keyIn = el('input', { type: 'password', placeholder: p.apiKeySet ? '已配置，留空保持不变' : '粘贴 API Key（写入 .env）', autocomplete: 'off' });
+    const keySt = p.apiKeySet
+      ? (p.apiKeySource === 'env' ? `密钥来自环境变量 ${p.apiKeyEnv}` : '密钥写在本仓库配置文件里（建议重新填入，迁移到 .env）')
+      : '尚未配置密钥';
+
+    const resBox = el('div', { class: 'mm-res' });
+    const saveBtn = el('button', { class: 'btn sm primary' }, '保存');
+    const testBtn = el('button', { class: 'btn sm' }, '测试连接');
+    const delBtn = el('button', { class: 'btn sm danger' }, '删除');
+    if (usedBy.length) {
+      delBtn.disabled = true;
+      delBtn.title = `被 ${usedBy.join('、')} 使用中，先切换角色再删除`;
+    }
+
+    saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      try {
+        const d = await api(`/models/providers/${p.name}`, {
+          method: 'PUT',
+          body: {
+            label: labelIn.value.trim(),
+            kind: kindSel.value,
+            baseUrl: urlIn.value.trim(),
+            apiKey: keyIn.value.trim(),
+          },
+        });
+        MM.view = d.models;
+        applyHealthRoles(d.roles);
+        renderModels();
+        toast(`已保存供应商 ${p.name}`);
+      } catch (e) {
+        toast(e.message, true);
+        saveBtn.disabled = false;
+      }
+    });
+
+    testBtn.addEventListener('click', async () => {
+      testBtn.disabled = true;
+      resBox.className = 'mm-res';
+      resBox.textContent = '正在连接…';
+      try {
+        const d = await api(`/models/providers/${p.name}/test`, { method: 'POST' });
+        if (d.ok) {
+          if (d.models?.length) MM.modelCache[p.name] = d.models;
+          resBox.className = 'mm-res ok';
+          resBox.textContent = `连接正常，返回 ${d.count ?? d.models?.length ?? 0} 个模型${d.models?.length ? `（如 ${d.models.slice(0, 3).join('、')}）` : ''}`;
+        } else {
+          resBox.className = 'mm-res err';
+          resBox.textContent = `连接失败：${d.error || '未知错误'}`;
+        }
+      } catch (e) {
+        resBox.className = 'mm-res err';
+        resBox.textContent = `连接失败：${e.message}`;
+      }
+      testBtn.disabled = false;
+    });
+
+    delBtn.addEventListener('click', async () => {
+      if (!confirm(`确定删除供应商「${p.label}」？`)) return;
+      try {
+        const d = await api(`/models/providers/${p.name}`, { method: 'DELETE' });
+        MM.view = d.models;
+        delete MM.modelCache[p.name];
+        applyHealthRoles(d.roles);
+        renderModels();
+        toast(`已删除供应商 ${p.name}`);
+      } catch (e) {
+        toast(e.message, true);
+      }
+    });
+
+    box.append(el('div', { class: 'mm-pc' },
+      el('div', { class: 'mm-pc-hd' },
+        el('b', {}, p.label),
+        el('span', { class: 'mm-rk' }, p.name),
+        el('span', { class: `mm-key ${p.apiKeySet ? 'ok' : 'no'}` }, keySt),
+      ),
+      el('div', { class: 'mm-grid' },
+        el('label', {}, '显示名称', labelIn),
+        el('label', {}, '接口类型', kindSel),
+        el('label', { class: 'wide' }, 'Base URL', urlIn),
+        el('label', { class: 'wide' }, 'API Key', keyIn),
+      ),
+      el('div', { class: 'mm-acts' }, saveBtn, testBtn, el('span', { class: 'spacer' }), delBtn),
+      resBox,
+    ));
+  }
+
+  // 新增供应商
+  const np = MM.newProv || (MM.newProv = { name: '', label: '', kind: 'openai', baseUrl: '', apiKey: '' });
+  const npName = el('input', { value: np.name, placeholder: '如 deepseek' });
+  const npLabel = el('input', { value: np.label, placeholder: '显示名称' });
+  const npKind = el('select', {},
+    ...v.kinds.map((k) => el('option', { value: k, ...(k === np.kind ? { selected: 'selected' } : {}) }, k === 'anthropic' ? 'anthropic' : 'openai')));
+  const npUrl = el('input', { value: np.baseUrl, placeholder: 'https://api.example.com/v1' });
+  const npKey = el('input', { type: 'password', value: np.apiKey, placeholder: 'API Key（写入 .env）', autocomplete: 'off' });
+  for (const [inp, key] of [[npName, 'name'], [npLabel, 'label'], [npUrl, 'baseUrl'], [npKey, 'apiKey']]) {
+    inp.addEventListener('input', () => { np[key] = inp.value; });
+  }
+  npKind.addEventListener('change', () => { np.kind = npKind.value; });
+  const addBtn = el('button', { class: 'btn sm primary' }, '添加供应商');
+  addBtn.addEventListener('click', async () => {
+    if (!npName.value.trim()) return toast('请填写供应商标识', true);
+    addBtn.disabled = true;
+    try {
+      const d = await api(`/models/providers/${npName.value.trim().toLowerCase()}`, {
+        method: 'PUT',
+        body: { label: npLabel.value.trim(), kind: npKind.value, baseUrl: npUrl.value.trim(), apiKey: npKey.value.trim() },
+      });
+      MM.view = d.models;
+      MM.newProv = null;
+      applyHealthRoles(d.roles);
+      renderModels();
+      toast('已添加供应商');
+    } catch (e) {
+      toast(e.message, true);
+      addBtn.disabled = false;
+    }
+  });
+  box.append(el('div', { class: 'mm-pc mm-new' },
+    el('div', { class: 'mm-pc-hd' }, el('b', {}, '新增供应商')),
+    el('div', { class: 'mm-grid' },
+      el('label', {}, '标识', npName),
+      el('label', {}, '显示名称', npLabel),
+      el('label', {}, '接口类型', npKind),
+      el('label', { class: 'wide' }, 'Base URL', npUrl),
+      el('label', { class: 'wide' }, 'API Key', npKey),
+    ),
+    el('div', { class: 'mm-acts' }, addBtn),
+  ));
+}
+
 function renderProjectList() {
   const box = $('#plist');
   box.innerHTML = '';
@@ -213,6 +538,7 @@ function renderProjectList() {
           el('span', {}, `${p.step}/6`),
           el('span', { class: 'bar' }, el('i', { style: `width:${(p.step / 6) * 100}%` })),
           p.words ? el('span', {}, `${p.words}字`) : null,
+          S.tasks[p.id] ? el('span', { class: 'busy', title: S.tasks[p.id].message || '生成中' }, '生成中') : null,
         ),
       ),
     );
@@ -223,8 +549,12 @@ async function openProject(id) {
   try {
     S.p = (await api(`/projects/${id}`)).project;
     S.draft = null;
+    S.editingSection = null;
+    S.editingText = null;
     S.step = firstUnfinished(S.p);
+    syncBusy(); // 切项目时立刻切到该项目自己的任务状态
     render();
+    await resumeTask(id); // 刷新前有任务在跑的话，接上进度
   } catch (e) {
     toast(e.message, true);
   }
@@ -249,7 +579,10 @@ function render() {
   const has = Boolean(S.p);
   $('#empty').hidden = has;
   $('#work').hidden = !has;
-  if (!has) return;
+  if (!has) {
+    renderRec();
+    return;
+  }
 
   const p = S.p;
   $('#wTitle').textContent = p.outline?.title || p.topic;
@@ -298,7 +631,7 @@ function renderPanel() {
 function progBox() {
   return el('div', { class: 'prog', id: 'progBox' },
     el('span', { class: 'spin' }),
-    el('span', {}, S.progress?.message || '处理中…'),
+    el('span', { class: 'msg' }, S.progress?.message || '处理中…'),
   );
 }
 
@@ -336,9 +669,8 @@ function viewResearch(box) {
         onclick: () => run(async (onP) => {
           await saveMeta();
           const d = await sse(`/projects/${p.id}/research`, {}, onP);
-          S.p = d.project;
+          if (S.p?.id === p.id) { S.p = d.project; S.step = 1; }
           await loadProjects();
-          S.step = 1;
         }),
       }, r ? '重新搜集资料' : '开始搜集资料'),
       r ? el('button', { class: 'btn', onclick: () => { S.step = 1; render(); } }, '下一步：生成大纲 →') : null,
@@ -427,8 +759,10 @@ function viewOutline(box) {
         class: `btn ${p.outline ? '' : 'primary'}`, disabled: S.busy,
         onclick: () => run(async (onP) => {
           const d = await sse(`/projects/${p.id}/outline`, {}, onP);
-          S.p = d.project;
-          S.draft = structuredClone(S.p.outline);
+          if (S.p?.id === p.id) {
+            S.p = d.project;
+            S.draft = structuredClone(S.p.outline);
+          }
           await loadProjects();
         }),
       }, p.outline ? '重新生成大纲' : '生成大纲'),
@@ -483,6 +817,7 @@ function viewOutline(box) {
       onclick: async () => {
         try {
           const d = await api(`/projects/${p.id}/outline`, { method: 'PUT', body: { outline: o } });
+          if (S.p?.id !== p.id) return;
           S.p = d.project;
           S.draft = structuredClone(S.p.outline);
           await loadProjects();
@@ -497,6 +832,7 @@ function viewOutline(box) {
       onclick: async () => {
         try {
           const d = await api(`/projects/${p.id}/outline`, { method: 'PUT', body: { outline: o } });
+          if (S.p?.id !== p.id) return;
           S.p = d.project;
           S.draft = structuredClone(S.p.outline);
           toast('大纲已保存');
@@ -558,7 +894,7 @@ function viewContent(box) {
         class: `btn ${p.article ? '' : 'primary'}`, disabled: S.busy,
         onclick: () => run(async (onP) => {
           const d = await sse(`/projects/${p.id}/content`, {}, onP);
-          S.p = d.project;
+          if (S.p?.id === p.id) S.p = d.project;
           await loadProjects();
         }),
       }, p.article ? '重新生成正文' : '生成正文'),
@@ -569,11 +905,126 @@ function viewContent(box) {
 
   if (!p.article) return;
 
+  box.append(reviewCard(p));
+
   for (const s of p.article.sections) {
-    box.append(el('div', { class: 'card' },
-      el('div', { class: 'article', html: mdToHtml(s.markdown) + `<div class="wordtag">${s.words} 字</div>` }),
-    ));
+    const editing = S.editingSection === s.id;
+    const card = el('div', { class: 'card' });
+
+    if (editing) {
+      const ta = el('textarea', { rows: 16, style: 'font-size:13px;line-height:1.8' }, S.editingText ?? s.markdown);
+      ta.addEventListener('input', () => { S.editingText = ta.value; });
+      card.append(
+        el('div', { class: 'acts', style: 'margin:0 0 10px' },
+          el('span', { class: 'desc', style: 'margin:0' }, `编辑：${s.heading}`),
+          el('span', { class: 'spacer' }),
+          el('button', {
+            class: 'btn primary sm', disabled: S.busy,
+            onclick: async () => {
+              try {
+                const d = await api(`/projects/${p.id}/content/${s.id}`, { method: 'PUT', body: { markdown: S.editingText ?? s.markdown } });
+                if (S.p?.id !== p.id) return;
+                S.p = d.project;
+                S.editingSection = null; S.editingText = null;
+                await loadProjects();
+                render();
+                toast('已保存；下游的配图、排版、封面需要重做');
+              } catch (e) { toast(e.message, true); }
+            },
+          }, '保存本节'),
+          el('button', { class: 'btn sm', onclick: () => { S.editingSection = null; S.editingText = null; renderPanel(); } }, '取消'),
+        ),
+        ta,
+      );
+    } else {
+      card.append(
+        el('div', { class: 'article', html: mdToHtml(s.markdown) + `<div class="wordtag">${s.words} 字</div>` }),
+        el('div', { class: 'acts', style: 'margin:8px 0 0' },
+          el('button', { class: 'btn sm', onclick: () => { S.editingSection = s.id; S.editingText = s.markdown; renderPanel(); } }, '编辑本节'),
+        ),
+      );
+    }
+    box.append(card);
   }
+}
+
+// 正文评审（参考）：规则检查 + 独立评审模型打分
+function reviewCard(p) {
+  const r = p.review;
+  const card = el('div', { class: 'card' },
+    el('h3', {}, '评审（参考）'),
+    el('p', { class: 'desc' }, '规则检查是确定性的；打分由独立评审模型给出，只用来横向比较提示词效果，不作权威结论。'),
+    el('div', { class: 'acts', style: 'margin-top:10px' },
+      el('button', {
+        class: 'btn sm', disabled: S.busy,
+        onclick: () => run(async (onP) => {
+          const d = await sse(`/projects/${p.id}/review`, {}, onP);
+          if (S.p?.id === p.id) S.p = d.project;
+          await loadProjects();
+        }),
+      }, r ? '重新评审' : '评审打分（参考）'),
+    ),
+  );
+  if (!r) return card;
+
+  const j = r.judge;
+  if (j) {
+    card.append(
+      el('div', { class: 'rv-head' },
+        el('span', { class: 'rv-score' }, String(j.overall)),
+        el('span', { class: 'rv-total' }, '/ 5'),
+        el('span', { class: 'rv-model' }, r.model ? `${r.model.provider} / ${r.model.model}` : ''),
+      ),
+      j.summary ? el('p', { class: 'desc', style: 'margin:6px 0 0' }, j.summary) : null,
+      el('div', { class: 'rv-dims' }, j.dimensions.map((d) =>
+        el('div', { class: 'rv-dim' },
+          el('span', { class: 'rv-lbl' }, d.label),
+          el('span', { class: 'rv-bar' }, el('i', { style: `width:${d.score * 20}%` })),
+          el('b', {}, `${d.score}/5`),
+          d.reason ? el('span', { class: 'rv-reason' }, d.reason) : null,
+        ),
+      )),
+    );
+    if (j.strengths?.length) {
+      card.append(
+        el('label', { style: 'margin-top:14px' }, '写得好的地方'),
+        el('ul', { class: 'facts' }, j.strengths.map((x) => el('li', {}, x))),
+      );
+    }
+    if (j.issues?.length) {
+      card.append(
+        el('label', { style: 'margin-top:14px' }, '问题与修改建议'),
+        el('div', { class: 'rv-issues' }, j.issues.map((x) =>
+          el('div', { class: 'rv-issue' },
+            x.quote ? el('div', { class: 'rv-quote' }, `「${x.quote}」`) : null,
+            x.problem ? el('div', {}, x.problem) : null,
+            x.suggestion ? el('div', { class: 'rv-sug' }, `建议：${x.suggestion}`) : null,
+          ),
+        )),
+      );
+    }
+  } else if (r.judgeError) {
+    card.append(el('div', { class: 'note warn' }, `评审模型未出分：${r.judgeError}`));
+  }
+
+  if (r.rules?.items?.length) {
+    card.append(
+      el('label', { style: 'margin-top:14px' }, `规则检查（${r.rules.warns} 项提醒）`),
+      el('div', { class: 'rv-rules' }, r.rules.items.map((it) =>
+        el('div', { class: `rv-rule ${it.level}` },
+          el('span', { class: 'rv-ic' }, it.level === 'ok' ? '✓' : '!'),
+          el('div', {},
+            el('div', { class: 'rv-rt' }, `${it.label}${it.count ? `（${it.count}）` : ''}`),
+            it.detail ? el('div', { class: 'rv-rd' }, it.detail) : null,
+            it.examples?.length ? el('ul', { class: 'rv-ex' }, it.examples.map((e) => el('li', {}, e))) : null,
+          ),
+        ),
+      )),
+    );
+  }
+
+  card.append(el('div', { class: 'hint', style: 'margin-top:10px' }, r.note || '仅供参考'));
+  return card;
 }
 
 /** 预览用的轻量 Markdown 渲染 */
@@ -616,7 +1067,7 @@ function viewIllustrate(box) {
         onclick: () => run(async (onP) => {
           const verify = $('#illVerify')?.checked;
           const d = await sse(`/projects/${p.id}/illustrate`, { verify }, onP);
-          S.p = d.project;
+          if (S.p?.id === p.id) S.p = d.project;
           await loadProjects();
         }),
       }, ill ? '重新找图' : '开始找图'),
@@ -666,9 +1117,11 @@ function viewIllustrate(box) {
 
 async function chooseImage(sectionId, candidateId) {
   try {
-    const d = await api(`/projects/${S.p.id}/illustrate/${sectionId}/choose`, {
+    const pid = S.p.id;
+    const d = await api(`/projects/${pid}/illustrate/${sectionId}/choose`, {
       method: 'PUT', body: { candidateId },
     });
+    if (S.p?.id !== pid) return;
     S.p = d.project;
     renderPanel();
   } catch (e) { toast(e.message, true); }
@@ -693,10 +1146,12 @@ function viewLayout(box) {
           },
         },
       });
+      if (S.p?.id !== p.id) { await loadProjects(); return; }
       S.p = d.project;
       await loadProjects();
       render();
       toast('排版已更新');
+
     } catch (e) { toast(e.message, true); }
   };
 
@@ -765,6 +1220,10 @@ function viewCover(box) {
         ),
       ),
     ),
+    el('label', {}, '封面标题（会印在封面上）'),
+    el('input', { id: 'cvTitle', value: cv?.coverText?.title || p.article?.title || p.outline?.title || '', placeholder: '留空则用文章标题' }),
+    el('label', {}, '内容摘要（会印在封面上）'),
+    el('textarea', { id: 'cvSummary', rows: 2, placeholder: '留空则由模型根据正文自动提炼' }, cv?.coverText?.summary || cv?.brief?.summary || p.article?.subtitle || ''),
     el('label', {}, '额外要求'),
     el('input', { id: 'cvExtra', placeholder: '例如：以冷色调为主，画面中心留白' }),
     el('label', { style: 'display:flex;align-items:center;gap:7px' },
@@ -780,11 +1239,13 @@ function viewCover(box) {
               style: $('#cvStyle').value,
               count: Number($('#cvCount').value),
               size: $('#cvSize').value,
+              title: $('#cvTitle').value.trim(),
+              summary: $('#cvSummary').value.trim(),
               extra: $('#cvExtra').value,
               useMaterials: $('#cvMat').checked,
             },
           }, onP);
-          S.p = d.project;
+          if (S.p?.id === p.id) S.p = d.project;
           await loadProjects();
         }),
       }, cv ? '重新生成封面' : '生成封面'),
@@ -800,7 +1261,7 @@ function viewCover(box) {
     box.append(el('div', { class: 'card' },
       el('h3', {}, '封面创意'),
       el('div', { class: 'brief' },
-        ...[['创意', cv.brief.concept], ['主体', cv.brief.subject], ['构图', cv.brief.scene], ['色调', cv.brief.palette], ['氛围', cv.brief.mood]]
+        ...[['封面标题', cv.coverText?.title || cv.brief.title], ['封面摘要', cv.coverText?.summary || cv.brief.summary], ['创意', cv.brief.concept], ['主体', cv.brief.subject], ['构图', cv.brief.scene], ['色调', cv.brief.palette], ['氛围', cv.brief.mood]]
           .filter(([, v]) => v)
           .map(([k, v]) => el('div', {}, el('b', {}, k), v)),
       ),
@@ -838,11 +1299,113 @@ function viewCover(box) {
 
 async function chooseCover(variantId) {
   try {
-    const d = await api(`/projects/${S.p.id}/cover/choose`, { method: 'PUT', body: { variantId } });
+    const pid = S.p.id;
+    const d = await api(`/projects/${pid}/cover/choose`, { method: 'PUT', body: { variantId } });
+    if (S.p?.id !== pid) return;
     S.p = d.project;
     render();
     toast('封面已选用');
   } catch (e) { toast(e.message, true); }
+}
+
+// ---------- 首页：选题推荐 ----------
+
+function renderRec() {
+  const box = $('#homeRec');
+  if (!box) return;
+  const st = S.topicSug;
+  box.innerHTML = '';
+
+  box.append(el('div', { class: 'card' },
+    el('datalist', { id: 'industryList' }, INDUSTRIES.map((n) => el('option', { value: n }))),
+    el('h3', {}, '选题推荐'),
+    el('p', { class: 'desc' }, '选一个行业，实时搜索官网、社交平台和权威新闻的最新动态，推荐值得写的选题。'),
+    el('div', { class: 'rec-bar' },
+      el('input', {
+        id: 'recIndustry', list: 'industryList', value: st.industry,
+        placeholder: '选择或输入一个行业，例如：人工智能',
+        onkeydown: (e) => { if (e.key === 'Enter') suggestTopics(); },
+      }),
+      el('button', { class: 'btn primary', disabled: st.loading, onclick: suggestTopics },
+        st.loading ? '正在搜索…' : '搜索最新动态'),
+    ),
+  ));
+
+  if (st.loading) {
+    box.append(el('div', { class: 'card' },
+      el('div', { class: 'prog', style: 'margin:0' },
+        el('span', { class: 'spin' }),
+        el('span', {}, `正在实时搜索「${st.industry}」的最新动态…`),
+      ),
+    ));
+    return;
+  }
+  if (st.error) {
+    box.append(el('div', { class: 'note err' }, st.error));
+    return;
+  }
+  const d = st.data;
+  if (!d) return;
+  if (d.degraded || d.note) box.append(degradedNote(d));
+  if (!d.topics?.length) {
+    box.append(el('div', { class: 'note' }, '没有找到可推荐的选题，换个行业或关键词试试。'));
+    return;
+  }
+
+  box.append(el('div', { class: 'card' },
+    el('h3', {}, `${d.industry} · 最新选题推荐`),
+    el('p', { class: 'desc' }, `基于 ${d.sources?.length || 0} 条实时检索资料（权威新闻 / 官方网站 / 社交平台）生成，点击「用这个选题」可带入新建。`),
+    el('div', { class: 'rec-list' }, d.topics.map((t) => {
+      const srcs = (t.sourceIndexes || []).map((i) => d.sources[i]).filter(Boolean);
+      return el('div', { class: 'rec-item' },
+        el('div', { class: 'rec-hd' },
+          el('div', { class: 'rec-title' }, t.title),
+          el('button', { class: 'btn sm', onclick: () => useTopic(t, d) }, '用这个选题 →'),
+        ),
+        t.angle ? el('div', { class: 'rec-angle' }, `切入角度：${t.angle}`) : null,
+        t.reason ? el('div', { class: 'rec-reason' }, t.reason) : null,
+        t.keywords?.length
+          ? el('div', { class: 'tags' }, t.keywords.map((k) => el('span', { class: 'tag' }, k)))
+          : null,
+        srcs.length
+          ? el('div', { class: 'rec-srcs' }, srcs.map((s) =>
+              el('div', { class: 'rec-src' },
+                el('span', { class: 'cat' }, s.category || '来源'),
+                el('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, s.title || s.url),
+                el('span', { class: 'meta' }, `${s.site || ''}${s.date ? ` · ${s.date}` : ''}`),
+              ),
+            ))
+          : null,
+      );
+    })),
+  ));
+}
+
+async function suggestTopics() {
+  const industry = ($('#recIndustry')?.value || S.topicSug.industry || '').trim();
+  if (!industry) return toast('请先选择或输入一个行业', true);
+  if (S.topicSug.loading) return;
+  S.topicSug = { industry, loading: true, data: null, error: '' };
+  renderRec();
+  try {
+    const d = await api('/topics/suggest', { method: 'POST', body: { industry } });
+    S.topicSug.data = d;
+  } catch (e) {
+    S.topicSug.error = e.message;
+  }
+  S.topicSug.loading = false;
+  renderRec();
+}
+
+function useTopic(topic, data) {
+  const srcs = (topic.sourceIndexes || []).map((i) => data.sources?.[i]).filter(Boolean);
+  $('#mTopic').value = topic.title;
+  $('#mNotes').value = [
+    topic.angle ? `切入角度：${topic.angle}` : '',
+    topic.reason ? `选题理由：${topic.reason}` : '',
+    srcs.length ? `参考来源：\n${srcs.map((s) => `- ${s.title} ${s.url}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+  openModal();
 }
 
 // ---------- 新建 / 删除 ----------
@@ -855,6 +1418,9 @@ $('#newBtn').onclick = openModal;
 $('#newBtn2').onclick = openModal;
 $('#mCancel').onclick = () => ($('#modal').hidden = true);
 $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').hidden = true; };
+$('#modelsBtn').onclick = openModels;
+$('#mmClose').onclick = () => ($('#mmModal').hidden = true);
+$('#mmModal').onclick = (e) => { if (e.target.id === 'mmModal') $('#mmModal').hidden = true; };
 
 $('#mOk').onclick = async () => {
   const topic = $('#mTopic').value.trim();
@@ -875,6 +1441,7 @@ $('#mOk').onclick = async () => {
     S.p = d.project;
     S.draft = null;
     S.step = 0;
+    syncBusy();
     render();
   } catch (e) { toast(e.message, true); }
 };
@@ -882,9 +1449,13 @@ $('#mOk').onclick = async () => {
 $('#delBtn').onclick = async () => {
   if (!S.p || !confirm(`确定删除「${S.p.outline?.title || S.p.topic}」？该项目的所有产物都会丢失。`)) return;
   try {
-    await api(`/projects/${S.p.id}`, { method: 'DELETE' });
-    S.p = null;
+    const pid = S.p.id;
+    await api(`/projects/${pid}`, { method: 'DELETE' });
+    if (taskTimers.has(pid)) { clearInterval(taskTimers.get(pid)); taskTimers.delete(pid); }
+    delete S.tasks[pid];
+    if (S.p?.id === pid) S.p = null;
     S.draft = null;
+    syncBusy();
     await loadProjects();
     render();
     toast('已删除');
@@ -892,7 +1463,7 @@ $('#delBtn').onclick = async () => {
 };
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { $('#modal').hidden = true; $('#lightbox').hidden = true; }
+  if (e.key === 'Escape') { $('#modal').hidden = true; $('#mmModal').hidden = true; $('#lightbox').hidden = true; }
 });
 
 boot();

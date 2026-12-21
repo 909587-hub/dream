@@ -4,3 +4,5 @@ data/projects/*.json
 data/assets/
 *.log
 .DS_Store
+
+.idea/

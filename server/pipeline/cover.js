@@ -5,7 +5,7 @@
 import { completeJSON } from '../providers/llm.js';
 import { generateImage, downloadAsset } from '../providers/image.js';
 
-const BRIEF_SYSTEM = `你是杂志美术指导。读完文章后，为它设计封面画面。
+const BRIEF_SYSTEM = `你是杂志美术指导。读完文章后，为它设计封面画面和封面文案。
 只返回 JSON：
 {
   "concept": "一句话说明封面的核心视觉创意",
@@ -13,12 +13,14 @@ const BRIEF_SYSTEM = `你是杂志美术指导。读完文章后，为它设计�
   "scene": "环境、构图、视角",
   "palette": "主色调描述",
   "mood": "情绪氛围",
+  "summary": "封面摘要，一句话概括全文核心结论，20~40 字中文，适合直接印在封面上",
   "negative": "画面中绝对不该出现的东西"
 }
 要求：
 1. subject 必须是能画出来的具体物体/场景，不要"科技感""未来"这类空词。
-2. 构图要为标题留出放字的空间。
-3. 严禁在画面中出现任何文字、字母、数字、水印、logo。`;
+2. 构图要为标题和摘要留出干净、显眼的放字区域（如上方、左侧或底部）。
+3. 画面中除封面标题与摘要外，不得出现任何其他文字、字母、数字、水印、logo。
+4. summary 必须基于正文实际内容，不要空话套话，不要加引号。`;
 
 const STYLES = {
   photo: { label: '写实摄影', hint: '写实新闻摄影风格，自然光，浅景深，高细节，真实质感' },
@@ -61,6 +63,7 @@ ${excerpt}
       scene: data.scene || '',
       palette: data.palette || '',
       mood: data.mood || '',
+      summary: String(data.summary || '').replace(/^["「『]|["」』]$/g, '').trim(),
       negative: data.negative || '',
     };
   } catch (e) {
@@ -70,16 +73,22 @@ ${excerpt}
       scene: '居中构图，上方留出标题空间',
       palette: '',
       mood: '',
+      summary: article.subtitle || '',
       negative: '',
       error: e.message,
     };
   }
 
+  // 封面文字：标题 + 摘要（可在 options 里覆盖，摘要缺省时退回导语）
+  const title = String(options.title ?? '').trim() || article.title || '';
+  const summary = String(options.summary ?? '').trim() || brief.summary || article.subtitle || '';
+  brief.summary = summary;
+
   // 2) 取文中真实配图当参考素材
   const materials = useMaterials ? pickMaterials(illustrations) : [];
 
   // 3) 组 prompt 出图
-  const prompt = buildPrompt({ brief, style, hasRef: materials.length > 0 });
+  const prompt = buildPrompt({ brief, style, hasRef: materials.length > 0, title, summary });
 
   const variants = [];
   for (let i = 0; i < count; i++) {
@@ -105,6 +114,7 @@ ${excerpt}
   const ok = variants.filter((v) => v.imageUrl);
   return {
     brief,
+    coverText: { title, summary },
     prompt,
     style: options.style || 'editorial',
     size,
@@ -125,9 +135,9 @@ function pickMaterials(illustrations) {
   return out.slice(0, 3);
 }
 
-function buildPrompt({ brief, style, hasRef }) {
+export function buildPrompt({ brief, style, hasRef, title, summary }) {
   const lines = [
-    '设计一张横版文章封面图。',
+    '设计一张横版文章封面图，封面画面上必须排版出给定的中文标题和摘要文字。',
     `视觉创意：${brief.concept}`,
     `画面主体：${brief.subject}`,
   ];
@@ -138,9 +148,13 @@ function buildPrompt({ brief, style, hasRef }) {
   if (hasRef) {
     lines.push('参考图提供的是文章中的真实画面素材，请沿用其中的主体特征与色彩气质，但重新构图，不要直接拼贴或复制参考图。');
   }
-  lines.push('构图上方或一侧留出干净区域用于叠加标题文字。');
+  lines.push('构图上方或一侧留出干净、显眼的区域用于排版标题和摘要，文字区域不要被主体遮挡。');
+  lines.push('画面中必须准确渲染以下中文文字，逐字照排，不得增删改字、不得错别字：');
+  lines.push(`主标题（大号粗体、醒目）：${title}`);
+  if (summary) lines.push(`内容摘要（较小字号，一行或两行）：${summary}`);
+  lines.push('文字层级：主标题最大最醒目，摘要字号明显小于标题，排版整齐、清晰易读，与画面整体风格协调。');
   lines.push(
-    `严格禁止：画面中出现任何文字、字幕、字母、数字、logo、水印、二维码、边框${brief.negative ? `；${brief.negative}` : ''}。`,
+    `严格禁止：除上述主标题和内容摘要外的任何其他文字、字幕、字母、数字、logo、水印、二维码、边框${brief.negative ? `；${brief.negative}` : ''}。`,
   );
   return lines.join('\n');
 }

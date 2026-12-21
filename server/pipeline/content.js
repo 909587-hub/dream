@@ -4,12 +4,22 @@
 import { complete } from '../providers/llm.js';
 
 const SYSTEM = `你是专业撰稿人。按要求写出文章中的**一个章节**，直接输出正文 Markdown。
-规则：
+内容规则：
 1. 只写当前章节，不要写其他章节的内容，不要写全文总结（除非当前就是结尾章节）。
 2. 章节标题用 "## " 开头，正文分段，可用加粗强调关键结论。
 3. 用到数据和事实时必须依据给定资料，并在句末用 [n] 标注资料编号；资料里没有的数字一律不写。
-4. 不要出现"本节将介绍""综上所述"这类空话套话，直接进入内容。
-5. 不要自己插入图片语法，配图由后续流程处理。`;
+4. 不要自己插入图片语法，配图由后续流程处理。
+
+去机器腔要求（写得像一个懂行的编辑在跟同事讲这件事）：
+5. 直接进入内容。禁用"本节将介绍""综上所述""值得注意的是""由此可见""不难发现""总的来说""总而言之"这类套话和模板过渡。
+6. 禁用"不是……而是……"句式；不要用"首先/其次/最后/此外/同时"机械排列段落；不要三连排比，不要把每节写成工整对仗的排比段。
+7. 去泛化：少用"至关重要""意义重大""深刻影响""丰富多彩""极其震撼"这类大词虚词，换成具体的人、事、数字、时间、动作和结果。
+8. 句子和段落长短错落：长短句交错，段落不要一样长，不要每段都是"总—分—总"并拔高收尾；相邻段落不要用相同的句式起头。
+9. 少用破折号、比喻和形容词堆砌；用具体细节和事实说话，资料里有原话就直接引用。
+10. 写完后默读一遍，把仍显模板化、口号化、空泛的句子改掉再输出。
+11. 不要每节都用一个"转折/限定"段收尾（"但……尚未公开""取决于……""仍待观察"）；这种证据边界说明最多两三节出现一次，其余章节用事实、场景或引述自然收束。
+12. 同一人物、机构的译名全文统一（不要一处写"本顿"、一处写"Joe Benton"）；前文已经讲过的事实和引用过的原话不要重复展开，需要呼应时一句话带过即可。
+13. 不要用"换言之""简而言之"这类换词复述句，直接把意思写清楚。`;
 
 /**
  * @param {{outline, research, onProgress?:Function}} opts
@@ -25,6 +35,8 @@ export async function runContent({ outline, research, onProgress = () => {} }) {
 
   const sections = [];
   let prevTail = '';
+  const prevLead = []; // 前文各段开头句，用于避免跨节重复同一事实/引述
+  const usedQuotes = new Set();
 
   for (let i = 0; i < outline.sections.length; i++) {
     const s = outline.sections[i];
@@ -54,6 +66,7 @@ export async function runContent({ outline, research, onProgress = () => {} }) {
     const relevantQuotes = i === 0 || s.sourceIndexes.length
       ? quotes
           .filter((q) => !s.sourceIndexes.length || s.sourceIndexes.includes(q.sourceIndex))
+          .filter((q) => !usedQuotes.has((q.text || '').slice(0, 12)))
           .map((q) => `- ${q.speaker || '相关人士'}：「${q.text}」`)
           .join('\n')
       : '';
@@ -83,6 +96,7 @@ ${s.points.length ? s.points.map((p) => `- ${p}`).join('\n') : '- （按章节�
 ${sourceBlock}
 ${relevantFacts ? `\n关键事实（可直接引用，务必带 [n] 标注）：\n${relevantFacts}` : ''}
 ${relevantQuotes ? `\n可用引述：\n${relevantQuotes}` : ''}
+${prevLead.length ? `\n前文已写过的内容（不要重复讲同一事实或原话，呼应时一句带过即可）：\n${prevLead.map((x) => `- ${x}`).join('\n')}` : ''}
 ${prevTail ? `\n上一节的结尾是：「...${prevTail}」，请自然承接，不要重复其措辞。` : ''}`;
 
     const { text } = await complete('writer', { system: SYSTEM, prompt });
@@ -98,6 +112,16 @@ ${prevTail ? `\n上一节的结尾是：「...${prevTail}」，请自然承接�
     });
 
     prevTail = body.replace(/\s+/g, ' ').slice(-120);
+
+    // 记录本节各段开头句（去掉标题），供后续章节避免重复
+    for (const para of body.split(/\n{2,}/)) {
+      const p = para.replace(/^##\s+.*$/gm, '').replace(/\s+/g, ' ').trim();
+      if (p) prevLead.push(p.slice(0, 70));
+    }
+    for (const q of quotes) {
+      const key = (q.text || '').slice(0, 12);
+      if (key && body.includes(key)) usedQuotes.add(key);
+    }
   }
 
   const markdown = sections.map((s) => s.markdown).join('\n\n');
@@ -131,4 +155,24 @@ export function countWords(text) {
   const cjk = (plain.match(/[一-龥]/g) || []).length;
   const latin = (plain.match(/[A-Za-z]+/g) || []).length;
   return cjk + latin;
+}
+
+/**
+ * 人工修改某一节正文：只替换这一节，重算该节与全文的字数和全文 Markdown。
+ * 章节标题以 Markdown 里第一行的 "## " 为准，同步回 section.heading。
+ */
+export function applySectionEdit(article, sectionId, markdown) {
+  const sec = article?.sections?.find((s) => s.id === sectionId);
+  if (!sec) throw new Error('章节不存在');
+  const md = String(markdown ?? '').replace(/\r\n/g, '\n').trim();
+  if (!md) throw new Error('正文不能为空');
+
+  sec.markdown = md;
+  sec.words = countWords(md);
+  const h = /^##\s+(.+)$/m.exec(md);
+  if (h) sec.heading = h[1].trim();
+
+  article.markdown = article.sections.map((s) => s.markdown).join('\n\n');
+  article.words = countWords(article.markdown);
+  return article;
 }

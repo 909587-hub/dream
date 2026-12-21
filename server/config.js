@@ -25,7 +25,29 @@ function loadEnv() {
 }
 loadEnv();
 
-export const config = JSON.parse(readFileSync(join(ROOT, 'config/models.json'), 'utf8'));
+const CONFIG_FILE = join(ROOT, 'config/models.json');
+
+function loadConfigFile() {
+  return JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
+}
+
+// 导出的是同一个对象引用：模型管理里改完配置后原地 reload，各处 import 的 config 立刻生效
+export const config = loadConfigFile();
+
+export function reloadConfig() {
+  const fresh = loadConfigFile();
+  for (const k of Object.keys(config)) delete config[k];
+  Object.assign(config, fresh);
+  return config;
+}
+
+// 环境变量名（全大写/下划线等）去 process.env 取；旧配置里把密钥明文写在 apiKeyEnv 的，按字面值用
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export function providerApiKey(provider) {
+  const raw = provider?.apiKeyEnv;
+  if (!raw) return undefined;
+  return ENV_NAME.test(raw) ? process.env[raw] : raw;
+}
 
 /** 解析某个角色 -> { provider, baseUrl, apiKey, model, ... } */
 export function resolveRole(roleName) {
@@ -37,7 +59,7 @@ export function resolveRole(roleName) {
 
   const baseUrl =
     (provider.baseUrlEnv && process.env[provider.baseUrlEnv]) || provider.baseUrl;
-  const apiKey = provider.apiKeyEnv ? process.env[provider.apiKeyEnv] : undefined;
+  const apiKey = providerApiKey(provider);
 
   return {
     roleName,
