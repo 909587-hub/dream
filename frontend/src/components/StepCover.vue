@@ -1,0 +1,200 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useStepJob } from '../composables/useStepJob'
+import { useHealthStore } from '../stores/health'
+import { useProjectsStore } from '../stores/projects'
+import { useUiStore } from '../stores/ui'
+import type { Project } from '../types/project'
+
+const props = defineProps<{ project: Project }>()
+const emit = defineEmits<{ go: [step: 'layout'] }>()
+const projects = useProjectsStore()
+const health = useHealthStore()
+const ui = useUiStore()
+const { job, runStep } = useStepJob()
+
+const styles = computed(() =>
+  health.data?.coverStyles?.length
+    ? health.data.coverStyles
+    : [{ key: 'editorial', label: '杂志插画' }],
+)
+
+const matCount = computed(
+  () =>
+    (props.project.illustrations?.sections || []).filter((s) => {
+      const c = (s.candidates || []).find((x) => x.id === s.chosenId)
+      return c?.kind === 'original'
+    }).length,
+)
+
+const style = ref(props.project.cover?.style || 'editorial')
+const count = ref(2)
+const size = ref('2048x1152')
+const extra = ref('')
+const useMaterials = ref(matCount.value > 0)
+
+watch(matCount, (n) => {
+  useMaterials.value = n > 0
+})
+
+watch(
+  () => props.project.id,
+  () => {
+    style.value = props.project.cover?.style || 'editorial'
+    extra.value = ''
+  },
+)
+
+const cover = computed(() => props.project.cover)
+const okVariants = computed(() => (cover.value?.variants || []).filter((v) => v.imageUrl))
+const failedVariants = computed(() => (cover.value?.variants || []).filter((v) => v.error))
+
+const briefRows = computed(() => {
+  const b = cover.value?.brief
+  if (!b) return []
+  return (
+    [
+      ['创意', b.concept],
+      ['主体', b.subject],
+      ['构图', b.scene],
+      ['色调', b.palette],
+      ['氛围', b.mood],
+    ] as const
+  ).filter(([, v]) => Boolean(v))
+})
+
+async function generate(): Promise<void> {
+  if (job.busy) return
+  await runStep('cover', {
+    options: {
+      style: style.value,
+      count: Number(count.value),
+      size: size.value,
+      extra: extra.value,
+      useMaterials: useMaterials.value,
+    },
+  })
+}
+
+async function choose(variantId: string): Promise<void> {
+  if (job.busy) return
+  try {
+    await projects.chooseCover(variantId)
+    ui.notify('封面已选用')
+  } catch (e) {
+    ui.notify(e instanceof Error ? e.message : String(e), true)
+  }
+}
+</script>
+
+<template>
+  <div class="card">
+    <h3>封面生成</h3>
+    <p class="desc">
+      先让文本模型读完正文、提炼画面创意，再把创意连同文中的真实配图素材一起交给图片模型出图 ——
+      封面主体和配色会真正贴合内容，而不是只看标题臆想。
+    </p>
+    <div class="row">
+      <div class="grow">
+        <label>风格</label>
+        <select v-model="style" data-testid="cover-style">
+          <option v-for="s in styles" :key="s.key" :value="s.key">{{ s.label }}</option>
+        </select>
+      </div>
+      <div>
+        <label>出图数量</label>
+        <select v-model.number="count" data-testid="cover-count">
+          <option v-for="n in [1, 2, 3, 4]" :key="n" :value="n">{{ n }} 张</option>
+        </select>
+      </div>
+      <div>
+        <label>尺寸</label>
+        <select v-model="size" data-testid="cover-size">
+          <option value="2048x1152">16:9</option>
+          <option value="1536x1152">4:3</option>
+          <option value="1440x1920">3:4 竖版</option>
+        </select>
+      </div>
+    </div>
+    <label>额外要求</label>
+    <input v-model="extra" data-testid="cover-extra" placeholder="例如：以冷色调为主，画面中心留白" />
+    <label style="display: flex; align-items: center; gap: 7px">
+      <input
+        v-model="useMaterials"
+        type="checkbox"
+        :disabled="matCount === 0"
+        style="width: auto"
+      />
+      <span>{{
+        matCount > 0 ? `用文中 ${matCount} 张真实配图作参考素材` : '文中暂无真实原图可作素材'
+      }}</span>
+    </label>
+    <div class="acts">
+      <button
+        :class="['btn', { primary: !cover }]"
+        data-testid="run-cover"
+        :disabled="job.busy"
+        @click="generate"
+      >
+        {{ cover ? '重新生成封面' : '生成封面' }}
+      </button>
+      <button
+        v-if="cover?.chosenId"
+        class="btn"
+        data-testid="back-layout"
+        @click="emit('go', 'layout')"
+      >
+        ← 回到排版看成稿
+      </button>
+    </div>
+  </div>
+
+  <template v-if="cover">
+    <div v-if="cover.error" class="note err" data-testid="cover-error">{{ cover.error }}</div>
+
+    <div v-if="cover.brief" class="card">
+      <h3>封面创意</h3>
+      <div class="brief">
+        <div v-for="[k, v] in briefRows" :key="k"><b>{{ k }}</b>{{ v }}</div>
+      </div>
+      <div v-if="cover.materials?.length">
+        <label>参考素材（{{ cover.materials.length }} 张，来自文中真实配图）</label>
+        <div class="mats">
+          <img
+            v-for="(m, i) in cover.materials"
+            :key="i"
+            :src="m"
+            alt=""
+            @click="ui.openLightbox(m)"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div v-if="okVariants.length" class="card">
+      <h3>选择封面</h3>
+      <p class="desc">点击选用，排版预览会立即带上封面。</p>
+      <div class="covers">
+        <div
+          v-for="(v, i) in okVariants"
+          :key="v.id"
+          :class="['cv', { on: cover.chosenId === v.id }]"
+          :data-testid="`cover-variant-${i}`"
+          @click="choose(v.id)"
+        >
+          <img :src="v.imageUrl" alt="封面" />
+          <div class="info">
+            <span>{{ cover.chosenId === v.id ? '✓ 已选用' : '点击选用' }}</span>
+            <span class="spacer"></span>
+            <span>{{ v.size || '' }}</span>
+            <a href="#" @click.prevent.stop="ui.openLightbox(v.imageUrl || '')">放大</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="failedVariants.length" class="note err">
+      {{ failedVariants.length }} 张生成失败：{{ failedVariants[0]?.error }}
+    </div>
+  </template>
+</template>

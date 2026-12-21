@@ -1,0 +1,210 @@
+export interface SourceHit {
+  title: string
+  url: string
+  snippet: string
+  site: string
+  date?: string
+  angle?: string
+  index?: number
+  placeholder?: boolean
+}
+
+export interface DigestFact {
+  point: string
+  sourceIndex?: number | null
+}
+
+export interface DigestQuote {
+  text: string
+  speaker?: string
+  sourceIndex?: number | null
+}
+
+export interface ResearchDigest {
+  summary: string
+  angles: string[]
+  facts: DigestFact[]
+  quotes: DigestQuote[]
+  gaps: string[]
+}
+
+export interface Research {
+  topic: string
+  angles: string[]
+  sources: SourceHit[]
+  digest: ResearchDigest | null
+  degraded: boolean
+  note: string
+}
+
+export interface OutlineSection {
+  id: string
+  heading: string
+  summary: string
+  points: string[]
+  sourceIndexes: number[]
+  imageHint: string
+  wordBudget: number
+}
+
+export interface Outline {
+  title: string
+  subtitle: string
+  angle: string
+  audience: string
+  tone: string
+  targetWords: number
+  sections: OutlineSection[]
+}
+
+export interface ArticleSection {
+  id: string
+  heading: string
+  markdown: string
+  words: number
+  imageHint?: string
+  sourceIndexes?: number[]
+}
+
+export interface Article {
+  title: string
+  subtitle?: string
+  sections: ArticleSection[]
+  markdown: string
+  words: number
+}
+
+export interface IllustrationCredit {
+  text: string
+  url: string
+}
+
+export interface IllustrationCandidate {
+  id: string
+  kind: 'original' | 'generated'
+  imageUrl: string
+  remoteUrl?: string
+  pageUrl?: string
+  pageTitle?: string
+  caption?: string
+  siteName?: string
+  width?: number
+  height?: number
+  bytes?: number
+  score?: number
+  credit?: IllustrationCredit
+  visionFit?: number | null
+  visionReason?: string
+}
+
+export interface IllustrationSection {
+  sectionId: string
+  heading: string
+  query: string
+  chosenId: string | null
+  candidates: IllustrationCandidate[]
+  error?: string
+}
+
+export interface Illustrations {
+  sections: IllustrationSection[]
+  degraded: boolean
+  note: string
+}
+
+export interface LayoutResult {
+  theme: string
+  markdown: string
+  html: string
+  imageCount: number
+  words: number
+}
+
+export interface CoverBrief {
+  concept: string
+  subject: string
+  scene: string
+  palette: string
+  mood: string
+  negative: string
+  error?: string
+}
+
+export interface CoverVariant {
+  id: string
+  imageUrl?: string
+  remoteUrl?: string
+  size?: string
+  model?: string
+  error?: string
+}
+
+export interface Cover {
+  brief: CoverBrief
+  prompt: string
+  style: string
+  size: string
+  materials: string[]
+  variants: CoverVariant[]
+  chosenId: string | null
+  error: string
+}
+
+export interface Requirements {
+  words: number
+  style: string
+  extra: string
+}
+
+export interface Project {
+  id: string
+  topic: string
+  notes: string
+  requirements: Requirements
+  createdAt: string
+  updatedAt: string
+  step: number
+  research: Research | null
+  outline: Outline | null
+  article: Article | null
+  illustrations: Illustrations | null
+  layout: LayoutResult | null
+  cover: Cover | null
+}
+
+export interface ProjectSummary {
+  id: string
+  topic: string
+  title: string
+  step: number
+  words: number
+  hasCover: boolean
+  updatedAt: string
+}
+
+export type StepKey = 'research' | 'outline' | 'content' | 'illustrate' | 'layout' | 'cover'
+
+export interface JobEventProgress {
+  stage?: string
+  message?: string
+  index?: number
+  total?: number
+  [key: string]: unknown
+}
+
+export interface JobInfo {
+  id: string
+  projectId: string
+  step: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  params: Record<string, unknown>
+  result: Record<string, unknown> | null
+  error: string | null
+  attempts: number
+  maxAttempts: number
+}
+
+export interface StepJobResponse {
+  job_id: string
+  job: JobInfo
+}

@@ -2,7 +2,22 @@
 node_modules/
 data/projects/*.json
 data/assets/
+data/*.db
+data/*.db-*
 *.log
 .DS_Store
 
 .idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# frontend
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/

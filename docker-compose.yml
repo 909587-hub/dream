@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    image: dream-workbench:latest
+    ports:
+      # 只绑定本机回环地址：单人本地工具，不对局域网/公网暴露
+      - "127.0.0.1:8001:8001"
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      CONFIG_PATH: /app/config/models.json
+      FRONTEND_DIST: /app/frontend/dist
+    volumes:
+      # SQLite 数据库与生成的图片落在宿主机 ./data
+      - ./data:/app/data
+      # 换模型/换风格只改这个文件并重启容器，不用重新构建镜像
+      - ./config/models.json:/app/config/models.json:ro
+    restart: unless-stopped
