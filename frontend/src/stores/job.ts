@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
-import { cancelJob, getJob, startStep } from '../api/jobs'
+import { ref } from 'vue'
+import { cancelJob, getActiveJob, getJob, startStep } from '../api/jobs'
 import type { JobEventProgress, JobStep } from '../types/project'
 
 export interface ActiveJob {
@@ -40,17 +40,41 @@ function parseEvent(ev: Event): Record<string, unknown> | null {
 }
 
 export const useJobStore = defineStore('job', () => {
-  const active = ref<ActiveJob | null>(null)
-  const busy = computed(() => active.value !== null)
+  // 按项目分别记录进行中的任务：不同项目可以各跑各的，互不影响 loading 状态
+  const activeJobs = ref<Record<string, ActiveJob>>({})
+
+  function activeFor(projectId: string): ActiveJob | null {
+    return activeJobs.value[projectId] ?? null
+  }
+
+  function busyFor(projectId: string): boolean {
+    return projectId in activeJobs.value
+  }
+
+  function patchActive(projectId: string, patch: Partial<ActiveJob>): void {
+    const cur = activeJobs.value[projectId]
+    if (!cur) return
+    activeJobs.value = { ...activeJobs.value, [projectId]: { ...cur, ...patch } }
+  }
+
+  function clearActive(projectId: string, jobId: string): void {
+    if (activeJobs.value[projectId]?.jobId !== jobId) return
+    const next = { ...activeJobs.value }
+    delete next[projectId]
+    activeJobs.value = next
+  }
 
   async function watchJob(jobId: string, projectId: string, step: JobStep): Promise<void> {
-    active.value = {
-      jobId,
-      projectId,
-      step,
-      status: 'running',
-      message: '正在启动…',
-      progress: null,
+    activeJobs.value = {
+      ...activeJobs.value,
+      [projectId]: {
+        jobId,
+        projectId,
+        step,
+        status: 'running',
+        message: '正在启动…',
+        progress: null,
+      },
     }
     return new Promise<void>((resolve, reject) => {
       let settled = false
@@ -59,7 +83,7 @@ export const useJobStore = defineStore('job', () => {
         if (settled) return
         settled = true
         es.close()
-        active.value = null
+        clearActive(projectId, jobId)
         cb()
       }
 
@@ -81,20 +105,24 @@ export const useJobStore = defineStore('job', () => {
 
       es.addEventListener('progress', (ev) => {
         const data = parseEvent(ev)
-        if (!data || !active.value) return
+        if (!data || !activeFor(projectId)) return
         const progress = data as JobEventProgress
-        active.value.progress = progress
         const n = progress.total ? ` (${(progress.index ?? 0) + 1}/${progress.total})` : ''
-        active.value.message = (progress.message || '处理中…') + n
+        patchActive(projectId, {
+          progress,
+          message: (progress.message || '处理中…') + n,
+        })
       })
 
       es.addEventListener('retry', (ev) => {
         const data = parseEvent(ev)
-        if (!data || !active.value) return
-        active.value.status = 'retrying'
-        active.value.message = `第 ${data.attempt}/${data.maxAttempts} 次尝试失败（${
-          data.error || '临时错误'
-        }），等待自动重试…`
+        if (!data || !activeFor(projectId)) return
+        patchActive(projectId, {
+          status: 'retrying',
+          message: `第 ${data.attempt}/${data.maxAttempts} 次尝试失败（${
+            data.error || '临时错误'
+          }），等待自动重试…`,
+        })
       })
 
       es.addEventListener('done', () => finish(resolve))
@@ -117,15 +145,35 @@ export const useJobStore = defineStore('job', () => {
     step: JobStep,
     params: Record<string, unknown> = {},
   ): Promise<void> {
-    if (active.value) throw new Error('已有任务在进行中')
+    if (busyFor(projectId)) throw new Error('该项目已有任务在进行中')
     const { job_id: jobId } = await startStep(projectId, step, params)
     await watchJob(jobId, projectId, step)
   }
 
-  async function cancel(): Promise<void> {
-    const cur = active.value
+  /**
+   * 刷新/重新打开页面后恢复 loading：向后端查询该项目进行中的任务，
+   * 有就重新接上 SSE（事件会从头的 progress 回放，进度文案随之恢复）。
+   */
+  async function resume(
+    projectId: string,
+  ): Promise<{ step: JobStep; done: Promise<void> } | null> {
+    if (busyFor(projectId)) return null
+    let info
+    try {
+      info = (await getActiveJob(projectId)).job
+    } catch {
+      return null
+    }
+    if (!info || (info.status !== 'queued' && info.status !== 'running')) return null
+    const step = info.step as JobStep
+    const done = watchJob(info.id, info.projectId, step)
+    return { step, done }
+  }
+
+  async function cancel(projectId: string): Promise<void> {
+    const cur = activeFor(projectId)
     if (!cur) return
-    cur.message = '正在取消…'
+    patchActive(projectId, { message: '正在取消…' })
     try {
       await cancelJob(cur.jobId)
     } catch (e) {
@@ -134,5 +182,5 @@ export const useJobStore = defineStore('job', () => {
     }
   }
 
-  return { active, busy, run, cancel }
+  return { activeJobs, activeFor, busyFor, run, resume, cancel }
 })

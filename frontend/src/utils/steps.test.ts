@@ -30,8 +30,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe('steps', () => {
-  it('lists six steps in pipeline order', () => {
+  it('lists seven steps in pipeline order', () => {
     expect(STEPS.map((s) => s.key)).toEqual([
+      'topic',
       'research',
       'outline',
       'content',
@@ -47,24 +48,29 @@ describe('steps', () => {
     expect(isStepKey('nope')).toBe(false)
     expect(isStepKey(undefined)).toBe(false)
     expect(isStepKey(['outline'])).toBe(false)
-    expect(stepIndexByKey('layout')).toBe(4)
+    expect(stepIndexByKey('layout')).toBe(5)
   })
 
   it('reports done state from artifact presence', () => {
     const p = makeProject({ research: {} as Project['research'] })
     expect(stepDone(p, 0)).toBe(true)
-    expect(stepDone(p, 1)).toBe(false)
+    expect(stepDone(p, 1)).toBe(true)
+    expect(stepDone(p, 2)).toBe(false)
     expect(stepDone(null, 0)).toBe(false)
   })
 
   it('unlocks steps according to prerequisites', () => {
     const p = makeProject()
     expect(stepUnlocked(p, 0)).toBe(true)
-    expect(stepUnlocked(p, 1)).toBe(false) // outline needs research
-    expect(stepUnlocked(p, 2)).toBe(false) // content needs outline
-    expect(stepUnlocked(p, 3)).toBe(false) // illustrate needs article
-    expect(stepUnlocked(p, 4)).toBe(false) // layout needs article
-    expect(stepUnlocked(p, 5)).toBe(false) // cover needs article
+    expect(stepUnlocked(p, 1)).toBe(false)
+    p.requirements.brief = { theme: '行业分析' }
+    expect(stepUnlocked(p, 1)).toBe(true)
+    expect(firstUnfinishedIndex(p)).toBe(1)
+    expect(stepUnlocked(p, 2)).toBe(false)
+    expect(stepUnlocked(p, 3)).toBe(false)
+    expect(stepUnlocked(p, 4)).toBe(false)
+    expect(stepUnlocked(p, 5)).toBe(false)
+    expect(stepUnlocked(p, 6)).toBe(false)
     expect(stepUnlocked(null, 0)).toBe(true)
     expect(stepUnlocked(null, 1)).toBe(false)
 
@@ -80,7 +86,7 @@ describe('steps', () => {
 
   it('finds the first unfinished step, falling back to the last one', () => {
     expect(firstUnfinishedIndex(makeProject())).toBe(0)
-    expect(firstUnfinishedIndex(makeProject({ research: {} as Project['research'] }))).toBe(1)
+    expect(firstUnfinishedIndex(makeProject({ research: {} as Project['research'] }))).toBe(2)
     expect(
       firstUnfinishedIndex(
         makeProject({
@@ -91,7 +97,7 @@ describe('steps', () => {
           layout: {} as Project['layout'],
         }),
       ),
-    ).toBe(5)
+    ).toBe(6)
     expect(
       firstUnfinishedIndex(
         makeProject({
@@ -103,6 +109,6 @@ describe('steps', () => {
           cover: {} as Project['cover'],
         }),
       ),
-    ).toBe(5)
+    ).toBe(6)
   })
 })

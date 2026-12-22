@@ -5,6 +5,7 @@ import { useHealthStore } from '../stores/health'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
 import type { Project } from '../types/project'
+import { readPreferences } from '../utils/preferences'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'layout'] }>()
@@ -28,7 +29,7 @@ const matCount = computed(
 )
 
 const style = ref(props.project.cover?.style || 'editorial')
-const count = ref(2)
+const count = ref(readPreferences().count)
 const size = ref('2048x1152')
 const extra = ref('')
 const useMaterials = ref(matCount.value > 0)
@@ -64,7 +65,7 @@ const briefRows = computed(() => {
 })
 
 async function generate(): Promise<void> {
-  if (job.busy) return
+  if (job.busyFor(props.project.id)) return
   await runStep('cover', {
     options: {
       style: style.value,
@@ -77,7 +78,7 @@ async function generate(): Promise<void> {
 }
 
 async function choose(variantId: string): Promise<void> {
-  if (job.busy) return
+  if (job.busyFor(props.project.id)) return
   try {
     await projects.chooseCover(variantId)
     ui.notify('封面已选用')
@@ -88,7 +89,7 @@ async function choose(variantId: string): Promise<void> {
 </script>
 
 <template>
-  <div class="card">
+  <aside class="card step-actions" aria-label="封面操作栏">
     <h3>封面生成</h3>
     <p class="desc">
       先让文本模型读完正文、提炼画面创意，再把创意连同文中的真实配图素材一起交给图片模型出图 ——
@@ -118,13 +119,8 @@ async function choose(variantId: string): Promise<void> {
     </div>
     <label>额外要求</label>
     <input v-model="extra" data-testid="cover-extra" placeholder="例如：以冷色调为主，画面中心留白" />
-    <label style="display: flex; align-items: center; gap: 7px">
-      <input
-        v-model="useMaterials"
-        type="checkbox"
-        :disabled="matCount === 0"
-        style="width: auto"
-      />
+    <label class="check">
+      <input v-model="useMaterials" type="checkbox" :disabled="matCount === 0" />
       <span>{{
         matCount > 0 ? `用文中 ${matCount} 张真实配图作参考素材` : '文中暂无真实原图可作素材'
       }}</span>
@@ -133,7 +129,7 @@ async function choose(variantId: string): Promise<void> {
       <button
         :class="['btn', { primary: !cover }]"
         data-testid="run-cover"
-        :disabled="job.busy"
+        :disabled="job.busyFor(project.id)"
         @click="generate"
       >
         {{ cover ? '重新生成封面' : '生成封面' }}
@@ -147,7 +143,7 @@ async function choose(variantId: string): Promise<void> {
         ← 回到排版看成稿
       </button>
     </div>
-  </div>
+  </aside>
 
   <template v-if="cover">
     <div v-if="cover.error" class="note err" data-testid="cover-error">{{ cover.error }}</div>

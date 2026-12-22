@@ -32,7 +32,7 @@ const totalWords = computed(() =>
 )
 
 async function generate(): Promise<void> {
-  if (job.busy) return
+  if (job.busyFor(props.project.id)) return
   await runStep('outline')
 }
 
@@ -89,7 +89,7 @@ async function save(next: boolean): Promise<void> {
 </script>
 
 <template>
-  <div class="card">
+  <aside class="card step-actions" aria-label="大纲操作栏">
     <h3>大纲</h3>
     <p class="desc">
       大纲完全可编辑：改标题、调顺序、增删章节、写配图提示。确认无误后保存，再进入正文生成。
@@ -98,7 +98,7 @@ async function save(next: boolean): Promise<void> {
       <button
         :class="['btn', { primary: !project.outline }]"
         data-testid="run-outline"
-        :disabled="job.busy"
+        :disabled="job.busyFor(project.id)"
         @click="generate"
       >
         {{ project.outline ? '重新生成大纲' : '生成大纲' }}
@@ -107,8 +107,23 @@ async function save(next: boolean): Promise<void> {
         放弃修改
       </button>
     </div>
-  </div>
+    <div v-if="draft" class="acts">
+      <button class="btn" data-testid="add-section" @click="addSection">+ 添加章节</button>
+      <button class="btn" data-testid="save-outline" :disabled="saving" @click="save(false)">
+        仅保存
+      </button>
+      <button class="btn primary" data-testid="save-outline-next"
+        :disabled="job.busyFor(project.id) || saving" @click="save(true)">
+        保存并进入正文 →
+      </button>
+    </div>
+  </aside>
 
+  <div v-if="project.research?.brief?.theme" class="card">
+    <h3>创作主线</h3>
+    <p>{{ project.research.brief.theme }}</p>
+    <p class="desc">{{ project.research.brief.question }} {{ project.research.brief.thesis }}</p>
+  </div>
   <template v-if="draft">
     <div class="card">
       <h3>文章信息</h3>
@@ -119,7 +134,7 @@ async function save(next: boolean): Promise<void> {
       <div class="row">
         <div class="grow">
           <label>核心角度</label>
-          <input v-model="draft.angle" />
+          <textarea v-model="draft.angle" rows="3"></textarea>
         </div>
         <div class="grow">
           <label>目标读者</label>
@@ -154,24 +169,10 @@ async function save(next: boolean): Promise<void> {
         @remove="removeSection(i)"
       />
       <div class="acts">
-        <button class="btn sm" data-testid="add-section" @click="addSection">+ 添加章节</button>
         <span class="spacer"></span>
         <span class="desc" style="margin: 0">合计约 {{ totalWords }} 字</span>
       </div>
     </div>
 
-    <div class="acts">
-      <button
-        class="btn primary"
-        data-testid="save-outline-next"
-        :disabled="job.busy || saving"
-        @click="save(true)"
-      >
-        保存大纲，下一步：生成正文 →
-      </button>
-      <button class="btn" data-testid="save-outline" :disabled="saving" @click="save(false)">
-        仅保存
-      </button>
-    </div>
   </template>
 </template>

@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import copy
+import re
+from io import BytesIO
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
+from app.api.deps import enforce_rate_limit
 from app.db import get_session
 from app.errors import BadRequestError, NotFoundError
 from app.models import Project
+from app.pipeline.content import article_markdown, count_words
 from app.pipeline.layout import run_layout
 from app.pipeline.outline import normalize_outline
+from app.pipeline.research import BRIEF_FIELDS, preview_brief
 from app.services import artifacts as artifact_service
 from app.services.projects import project_detail
+from app.settings import get_settings
 
 router = APIRouter(tags=["pipeline"])
 
@@ -26,12 +35,17 @@ class OutlineSaveRequest(BaseModel):
     outline: dict[str, Any] = Field(default_factory=dict)
 
 
+class ArticleSaveRequest(BaseModel):
+    article: dict[str, Any] = Field(default_factory=dict)
+
+
 class LayoutRequest(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
 class ChooseImageRequest(BaseModel):
     candidateId: str | None = None
+    locked: bool | None = None
 
 
 class ChooseCoverRequest(BaseModel):
@@ -62,6 +76,38 @@ def _attachment_name(project: Project, arts: dict[str, Any], ext: str) -> str:
 # ---------- 第 2 步：保存前端编辑后的大纲 ----------
 
 
+@router.post("/projects/{project_id}/brief/preview", dependencies=[Depends(enforce_rate_limit)])
+async def plan_brief(
+    project_id: str, body: dict[str, str], session: AsyncSession = Depends(get_session)
+) -> dict:
+    project, _ = await _load(session, project_id)
+    topic = body.get('topic', '').strip() or project.topic
+    extra = (project.requirements or {}).get('extra')
+    notes = '\n'.join(filter(None, [body.get('notes', ''), extra]))
+    await session.rollback()
+    try:
+        return {'brief': await preview_brief(topic, notes)}
+    except ValueError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+
+@router.put("/projects/{project_id}/brief")
+async def save_brief(
+    project_id: str, body: dict[str, str], session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    _, arts = await _load(session, project_id)
+    if not arts.get("research") or not body.get("theme", "").strip():
+        raise BadRequestError("请先搜集资料并填写文章主题")
+    if any(key not in BRIEF_FIELDS or len(value) > 800 for key, value in body.items()):
+        raise BadRequestError("创作方向字段不正确或超过800字")
+    research = {**arts["research"], "brief": {key: value.strip() for key, value in body.items()}}
+    await artifact_service.save_artifact(
+        session, project_id, "research", research, invalidate_downstream=False
+    )
+    await session.commit()
+    return {"project": await project_detail(session, project_id)}
+
+
 @router.put("/projects/{project_id}/outline")
 async def save_outline(
     project_id: str,
@@ -78,7 +124,142 @@ async def save_outline(
     return {"project": await project_detail(session, project_id)}
 
 
+# ---------- 第 3 步：保存前端编辑后的正文 ----------
+
+_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+_MAX_SECTION_MARKDOWN = 300_000
+_MAX_HEADING = 200
+
+
+@router.put("/projects/{project_id}/article")
+async def save_article(
+    project_id: str,
+    body: ArticleSaveRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    _, arts = await _load(session, project_id)
+    current = arts.get("article")
+    if not isinstance(current, dict):
+        raise BadRequestError("还没有正文")
+
+    incoming = body.article.get("sections")
+    if not isinstance(incoming, list) or not incoming:
+        raise BadRequestError("正文不能为空")
+
+    updates: dict[str, dict[str, Any]] = {}
+    for item in incoming:
+        if not isinstance(item, dict):
+            raise BadRequestError("章节格式不正确")
+        sid = item.get("id")
+        if not isinstance(sid, str) or not sid:
+            raise BadRequestError("章节缺少 id")
+        if sid in updates:
+            raise BadRequestError(f"章节 id 重复：{sid}")
+        markdown = item.get("markdown")
+        if not isinstance(markdown, str):
+            raise BadRequestError("章节内容必须是文本")
+        md = markdown.replace("\r\n", "\n").strip()
+        if not md:
+            raise BadRequestError("章节内容不能为空")
+        if len(md) > _MAX_SECTION_MARKDOWN:
+            raise BadRequestError("章节内容过长")
+        updates[sid] = {"markdown": md}
+
+    existing_sections = [s for s in current.get("sections") or [] if isinstance(s, dict)]
+    existing_ids = [str(s.get("id")) for s in existing_sections]
+    unknown = sorted(set(updates) - set(existing_ids))
+    if unknown:
+        raise BadRequestError(f"未知章节：{', '.join(unknown)}")
+    missing = [sid for sid in existing_ids if sid not in updates]
+    if missing:
+        raise BadRequestError(f"缺少章节：{', '.join(missing)}")
+
+    sections: list[dict[str, Any]] = []
+    for s in existing_sections:
+        sid = str(s.get("id"))
+        md = updates[sid]["markdown"]
+        heading = str(s.get("heading") or "").strip()
+        m = _HEADING_RE.match(md)
+        if m:
+            heading = m.group(1)[:_MAX_HEADING]
+        section = dict(s)
+        section["heading"] = heading
+        section["markdown"] = md
+        section["words"] = count_words(md)
+        sections.append(section)
+
+    article = dict(current)
+    article.pop("editorial", None)
+    article["sections"] = sections
+    intro = body.article.get("intro", current.get("intro", ""))
+    if not isinstance(intro, str) or len(intro) > _MAX_SECTION_MARKDOWN:
+        raise BadRequestError("前言格式或长度不正确")
+    article["intro"] = intro.strip()
+    article["markdown"] = article_markdown(article["intro"], sections)
+    article["words"] = count_words(article["markdown"])
+
+    # 正文改了，基于旧正文的评审与下游配图/排版/封面全部失效
+    await artifact_service.save_artifact(session, project_id, "content", article)
+    await session.commit()
+    return {"project": await project_detail(session, project_id)}
+
+
 # ---------- 第 4 步：换图 ----------
+
+
+def _check_image(data: bytearray) -> tuple[str, int, int]:
+    formats = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
+    try:
+        with Image.open(BytesIO(data), formats=list(formats)) as image:
+            if image.width * image.height > 25_000_000 or getattr(image, "is_animated", False):
+                raise BadRequestError("请上传不超过 2500 万像素的静态图片")
+            image.load()
+            return formats[image.format], image.width, image.height
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise BadRequestError("图片无法读取，请选择有效的 JPG、PNG 或 WebP 图片") from exc
+
+
+@router.post("/projects/{project_id}/illustrate/{section_id}/upload")
+async def upload_illustration(
+    project_id: str, section_id: str, request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 10 * 1024 * 1024:
+            raise BadRequestError("图片不能超过 10 MB")
+        data.extend(chunk)
+    extension, width, height = await run_in_threadpool(_check_image, data)
+    _, arts = await _load(session, project_id)
+    chapters = (arts.get("article") or {}).get("sections") or []
+    chapter = next((item for item in chapters if item.get("id") == section_id), None)
+    if not chapter:
+        raise NotFoundError("章节不存在")
+    illustrations = copy.deepcopy(arts.get("illustrations") or {"degraded": False, "note": ""})
+    sections = {item["sectionId"]: item for item in illustrations.get("sections", [])}
+    for item in chapters:
+        sections.setdefault(item["id"], {
+            "sectionId": item["id"], "heading": item.get("heading"), "query": "",
+            "chosenId": None, "candidates": [],
+        })
+    illustrations["sections"] = [sections[item["id"]] for item in chapters]
+    section = sections[section_id]
+    if section.get('locked'):
+        raise BadRequestError('请先解锁当前配图')
+    candidate_id = f"upload-{uuid4().hex}"
+    path = get_settings().data_dir / "assets" / f"{candidate_id}.{extension}"
+    section["candidates"].insert(0, {
+        "id": candidate_id, "kind": "uploaded", "imageUrl": f"/assets/{path.name}",
+        "width": width, "height": height, "bytes": len(data), "caption": "",
+    })
+    section["chosenId"] = candidate_id
+    section.pop("error", None)
+    try:
+        await run_in_threadpool(path.write_bytes, data)
+        return await _save_illustrations(session, project_id, illustrations)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 @router.put("/projects/{project_id}/illustrate/{section_id}/choose")
@@ -97,15 +278,34 @@ async def choose_illustration(
     sec = next((s for s in sections if s.get("sectionId") == section_id), None)
     if sec is None:
         raise NotFoundError("章节不存在")
+    if body.locked is not None:
+        if body.locked and not sec.get('chosenId'):
+            raise BadRequestError('请先选择图片')
+        sec['locked'] = body.locked
+        await artifact_service.save_artifact(
+            session, project_id, "illustrate", illustrations, invalidate_downstream=False
+        )
+        await session.commit()
+        return {'project': await project_detail(session, project_id)}
+    if sec.get('locked'):
+        raise BadRequestError('请先解锁当前配图')
     sec["chosenId"] = body.candidateId or None
+    sec.pop('error', None)
+    return await _save_illustrations(session, project_id, illustrations)
+
+
+async def _save_illustrations(
+    session: AsyncSession, project_id: str, illustrations: dict[str, Any]
+) -> dict[str, Any]:
 
     # 换了图，排版要重做；封面保留
     await artifact_service.save_artifact(
         session, project_id, "illustrate", illustrations, invalidate_downstream=False
     )
     await artifact_service.delete_artifacts(session, project_id, ["layout"])
+    result = await project_detail(session, project_id)
     await session.commit()
-    return {"project": await project_detail(session, project_id)}
+    return {"project": result}
 
 
 # ---------- 第 5 步：排版 ----------
@@ -163,7 +363,7 @@ async def choose_cover(
             arts.get("illustrations"),
             arts.get("research"),
             _chosen_cover(cover),
-            {"theme": existing_layout.get("theme")},
+            {**existing_layout.get("options", {}), "theme": existing_layout.get("theme")},
         )
         await artifact_service.save_artifact(
             session, project_id, "layout", new_layout, invalidate_downstream=False

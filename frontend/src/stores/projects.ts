@@ -55,6 +55,20 @@ export const useProjectsStore = defineStore('projects', () => {
     return project
   }
 
+  async function saveArticle(sections: { id: string; markdown: string }[], intro?: string): Promise<Project> {
+    if (!current.value) throw new Error('没有打开的项目')
+    const { project } = await api.saveArticle(current.value.id, sections, intro)
+    current.value = project
+    await loadList()
+    return project
+  }
+
+  async function saveBrief(brief: Record<string, string>): Promise<void> {
+    if (!current.value) throw new Error('没有打开的项目')
+    const { project } = await api.saveBrief(current.value.id, brief)
+    if (current.value?.id === project.id) current.value = project
+  }
+
   async function saveOutline(outline: Outline): Promise<Project> {
     if (!current.value) throw new Error('没有打开的项目')
     const { project } = await api.saveOutline(current.value.id, outline)
@@ -71,10 +85,17 @@ export const useProjectsStore = defineStore('projects', () => {
     return project
   }
 
-  async function chooseImage(sectionId: string, candidateId: string | null): Promise<Project> {
+  async function uploadImage(sectionId: string, file: File): Promise<void> {
     if (!current.value) throw new Error('没有打开的项目')
-    const { project } = await api.chooseIllustration(current.value.id, sectionId, candidateId)
-    current.value = project
+    const { project } = await api.uploadIllustration(current.value.id, sectionId, file)
+    if (current.value?.id === project.id) current.value = project
+    await loadList()
+  }
+
+  async function chooseImage(sectionId: string, candidateId: string | null, locked?: boolean): Promise<Project> {
+    if (!current.value) throw new Error('没有打开的项目')
+    const { project } = await api.chooseIllustration(current.value.id, sectionId, candidateId, locked)
+    if (current.value?.id === project.id) current.value = project
     return project
   }
 
@@ -100,9 +121,12 @@ export const useProjectsStore = defineStore('projects', () => {
     create,
     remove,
     updateMeta,
+    saveArticle,
     saveOutline,
+    saveBrief,
     layout,
     chooseImage,
+    uploadImage,
     chooseCover,
     clear,
   }

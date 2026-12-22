@@ -9,12 +9,15 @@ import StepLayout from '../components/StepLayout.vue'
 import StepOutline from '../components/StepOutline.vue'
 import StepResearch from '../components/StepResearch.vue'
 import StepTabs from '../components/StepTabs.vue'
+import StepTopic from '../components/StepTopic.vue'
 import { exportHtmlUrl, exportMarkdownUrl, previewUrl } from '../api/projects'
+import { useStepJob } from '../composables/useStepJob'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
 import type { StepKey } from '../types/project'
 import {
   STEPS,
+  stepDone,
   firstUnfinishedIndex,
   isStepKey,
   stepIndexByKey,
@@ -25,6 +28,7 @@ const route = useRoute()
 const router = useRouter()
 const projects = useProjectsStore()
 const ui = useUiStore()
+const { resumeStep } = useStepJob()
 
 const projectId = computed(() => String(route.params.id || ''))
 const project = computed(() =>
@@ -42,13 +46,23 @@ const currentIndex = computed(() => {
 
 const currentStep = computed<StepKey>(() => STEPS[currentIndex.value]?.key ?? 'research')
 
-const title = computed(() => project.value?.outline?.title || project.value?.topic || '')
+watch([projectId, currentStep], () => {
+  window.scrollTo({ top: 0, behavior: 'instant' })
+  const active = document.querySelector<HTMLElement>('.step[aria-current="step"]')
+  active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}, { flush: 'post' })
+
+const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+const title = computed(() =>
+  squash(project.value?.outline?.title || project.value?.topic || ''),
+)
 
 const sub = computed(() => {
   const p = project.value
   if (!p) return ''
   const parts = [
-    p.outline?.title ? `选题：${p.topic}` : '',
+    p.outline?.title ? `选题：${squash(p.topic)}` : '',
     p.article ? `${p.article.words} 字` : '',
     p.illustrations
       ? `${p.illustrations.sections.filter((s) => s.chosenId).length} 张配图`
@@ -63,6 +77,8 @@ watch(
     if (!id) return
     try {
       await projects.load(id)
+      // 刷新页面时如果该项目的任务还在跑，重新接上进度（loading / 取消按钮）
+      void resumeStep(id)
     } catch (e) {
       ui.notify(e instanceof Error ? e.message : String(e), true)
       await router.replace('/')
@@ -98,45 +114,49 @@ async function remove(): Promise<void> {
 
 <template>
   <div v-if="project" class="workbench" data-testid="workbench">
-    <header class="topbar">
-      <div class="topic">
-        <h2 data-testid="workbench-title">{{ title }}</h2>
-        <div class="sub">{{ sub }}</div>
-      </div>
-      <div class="topacts">
-        <a
-          class="btn"
-          :class="{ off: !project.layout }"
-          data-testid="link-preview"
-          :href="project.layout ? previewUrl(project.id) : undefined"
-          target="_blank"
-          rel="noreferrer"
-          >预览</a
-        >
-        <a
-          class="btn"
-          :class="{ off: !project.layout }"
-          data-testid="link-export-md"
-          :href="project.layout ? exportMarkdownUrl(project.id) : undefined"
-          >导出 MD</a
-        >
-        <a
-          class="btn"
-          :class="{ off: !project.layout }"
-          data-testid="link-export-html"
-          :href="project.layout ? exportHtmlUrl(project.id) : undefined"
-          >导出 HTML</a
-        >
-        <button class="btn danger" data-testid="delete-project" @click="remove">删除</button>
-      </div>
-    </header>
+    <div class="wb-head">
+      <header class="topbar">
+        <div class="topic">
+          <h2 data-testid="workbench-title" :title="title">{{ title }}</h2>
+          <div class="sub">{{ sub }}</div>
+        </div>
+        <div class="topacts">
+          <a
+            class="btn"
+            :class="{ off: !project.layout }"
+            data-testid="link-preview"
+            :href="project.layout ? previewUrl(project.id) : undefined"
+            target="_blank"
+            rel="noreferrer"
+            >预览</a
+          >
+          <a
+            class="btn"
+            :class="{ off: !project.layout }"
+            data-testid="link-export-md"
+            :href="project.layout ? exportMarkdownUrl(project.id) : undefined"
+            >导出 MD</a
+          >
+          <a
+            class="btn"
+            :class="{ off: !project.layout }"
+            data-testid="link-export-html"
+            :href="project.layout ? exportHtmlUrl(project.id) : undefined"
+            >导出 HTML</a
+          >
+          <span class="sep"></span>
+          <button class="btn danger" data-testid="delete-project" @click="remove">删除</button>
+        </div>
+      </header>
 
-    <StepTabs :project="project" :current="currentIndex" @select="selectTab" />
+      <StepTabs :project="project" :current="currentIndex" @select="selectTab" />
+    </div>
 
-    <div class="panel">
-      <ProgressBox />
+    <div class="panel step-workspace">
+      <ProgressBox :project-id="project.id" />
+      <StepTopic v-if="currentStep === 'topic'" :key="project.id" :project="project" @go="goStep" />
       <StepResearch
-        v-if="currentStep === 'research'"
+        v-else-if="currentStep === 'research'"
         :project="project"
         @go="goStep"
       />
@@ -149,6 +169,18 @@ async function remove(): Promise<void> {
       />
       <StepLayout v-else-if="currentStep === 'layout'" :project="project" @go="goStep" />
       <StepCover v-else-if="currentStep === 'cover'" :project="project" @go="goStep" />
+      <section v-if="!['topic', 'research', 'illustrate'].includes(currentStep) && !stepDone(project, currentIndex)" class="card step-context">
+        <h3>{{ project.outline?.title || project.topic }}</h3>
+        <p v-if="project.article?.intro">{{ project.article.intro }}</p>
+        <ol v-if="project.outline?.sections.length">
+          <li v-for="section in project.outline.sections" :key="section.id">
+            <b>{{ section.heading }}</b>
+            <p v-if="section.summary">{{ section.summary }}</p>
+          </li>
+        </ol>
+        <p v-else-if="project.research?.digest?.summary">{{ project.research.digest.summary }}</p>
+        <p v-else>{{ project.notes || '确认选题和写作要求后，开始搜集资料。' }}</p>
+      </section>
     </div>
   </div>
   <div v-else class="empty" data-testid="workbench-loading">

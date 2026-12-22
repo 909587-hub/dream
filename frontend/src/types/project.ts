@@ -29,6 +29,7 @@ export interface ResearchDigest {
 }
 
 export interface Research {
+  brief?: Record<string, string>
   topic: string
   angles: string[]
   sources: SourceHit[]
@@ -67,6 +68,15 @@ export interface ArticleSection {
 }
 
 export interface Article {
+  editorial?: {
+    score: number | null
+    passed: boolean
+    critical: boolean
+    issues: string[]
+    rounds: number
+    target: number
+  }
+  intro?: string
   title: string
   subtitle?: string
   sections: ArticleSection[]
@@ -81,7 +91,7 @@ export interface IllustrationCredit {
 
 export interface IllustrationCandidate {
   id: string
-  kind: 'original' | 'generated'
+  kind: 'original' | 'generated' | 'uploaded'
   imageUrl: string
   remoteUrl?: string
   pageUrl?: string
@@ -98,6 +108,7 @@ export interface IllustrationCandidate {
 }
 
 export interface IllustrationSection {
+  locked?: boolean
   sectionId: string
   heading: string
   query: string
@@ -113,6 +124,13 @@ export interface Illustrations {
 }
 
 export interface LayoutResult {
+  options?: {
+    insertAt: string
+    showCredits: boolean
+    showSources: boolean
+    showContents?: boolean
+    showFollow: boolean
+  }
   theme: string
   markdown: string
   html: string
@@ -150,7 +168,19 @@ export interface Cover {
   error: string
 }
 
+export interface Author {
+  name: string
+  background: string
+  style: string
+  audience: string
+  habits: string
+  avoid: string
+  prompt: string
+}
+
 export interface Requirements {
+  brief?: Record<string, string>
+  author?: Author | null
   words: number
   style: string
   extra: string
@@ -227,6 +257,7 @@ export interface Project {
 }
 
 export interface ProjectSummary {
+  topicConfirmed?: boolean
   id: string
   topic: string
   title: string
@@ -236,10 +267,10 @@ export interface ProjectSummary {
   updatedAt: string
 }
 
-export type StepKey = 'research' | 'outline' | 'content' | 'illustrate' | 'layout' | 'cover'
+export type StepKey = 'topic' | 'research' | 'outline' | 'content' | 'illustrate' | 'layout' | 'cover'
 
 /** 可以发起任务步骤：六步流水线 + 正文评审（不占步骤条位置） */
-export type JobStep = StepKey | 'review'
+export type JobStep = Exclude<StepKey, 'topic'> | 'review'
 
 export interface JobEventProgress {
   stage?: string

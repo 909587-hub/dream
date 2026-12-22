@@ -30,11 +30,61 @@ THEMES: dict[str, dict[str, str]] = {
         "accent": "#60a5fa",
         "sub": "#8b93a1",
     },
+    "qinglan": {
+        "label": "青蓝古金",
+        "bg": "#FFFFFF",
+        "fg": "#333333",
+        "accent": "#287D9C",
+        "sub": "#64748B",
+        "css": """
+  :root{--gold:#B59A68;--line:#DCE8ED;--soft:#F0F7FA;--head:#263746}
+  body{background:#EEF0F2;font:16px/1.85 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif}
+  .wrap{max-width:677px;background:var(--bg);padding:24px 16px;overflow-wrap:anywhere;counter-reset:fig}
+  .hd{margin-bottom:28px}
+  h1,h2,h3,h4{color:var(--head)}
+  h1{font-size:26px}
+  p{margin:0 0 18px;line-height:1.85;letter-spacing:.5px;text-align:left}
+  strong{font-weight:700}
+  .sub,blockquote{background:var(--soft);border-left:3px solid var(--gold);border-radius:0;
+    margin:24px 0;padding:14px 16px;font-size:17px;font-weight:700;line-height:1.7;color:var(--head)}
+  .sub{font-size:16px;line-height:1.85;color:var(--ac);font-weight:700}
+  .sub:before{content:'“';display:block;color:var(--gold);font:bold 28px/1 sans-serif;margin-bottom:4px}
+  nav{margin:28px 0 32px;color:var(--head)}
+  nav a{display:flex;align-items:baseline;padding:13px 2px;border-bottom:1px solid var(--line);
+    font-size:17px;line-height:1.7;color:inherit}
+  nav a:first-of-type{margin-top:4px;border-top:1px solid var(--line)}
+  nav b{color:var(--ac);font-size:16px;padding-right:14px}
+  h2{margin:32px 0 20px;padding:0 0 14px;border:0;border-bottom:1px solid var(--line);font-size:20px}
+  h2[id]{display:grid;grid-template-columns:auto 1fr;align-items:center}
+  h2[id]:before{content:attr(data-number);color:var(--gold);font-size:24px;
+    border-right:1px solid var(--ac);padding-right:10px;margin-right:14px}
+  img,.cover,figure img{max-width:100%;height:auto;border-radius:4px}
+  figure{margin:20px 0;counter-increment:fig}
+  figcaption{margin-top:8px;color:var(--ac);font-size:12px;text-align:left}
+  figcaption:before{content:'图' counter(fig) '｜'}
+  .end{display:flex;align-items:center;justify-content:center;gap:14px;margin:36px 0 24px;
+    color:var(--ac);font-weight:700;letter-spacing:5px;text-align:center}
+  .end:before,.end:after{content:'';width:24%;border-top:1px dashed var(--gold)}
+  .refs{background:var(--soft);padding:12px 20px 12px 36px;border-radius:4px}
+""",
+    },
 }
 
 
 def theme_list() -> list[dict[str, Any]]:
     return [{"key": k, "label": v["label"]} for k, v in THEMES.items()]
+
+
+_FOLLOW_PARAGRAPHS = (
+    "本次的分享到这里就结束了。欢迎 **关注公众号** ，获取更多前沿资料、科技资讯和好玩的实用工具，精彩不错过。",
+    "如果你觉得这篇文章有收获的话，欢迎**点赞**👍、**推荐**❤️、**转发**💬 三连，我们下篇见。",
+)
+
+
+_CITATIONS = re.compile(
+    r"(`[^`\n]*`|!?\[[^\]\n]*\]\([^\n)]*\))"
+    r"|[ \t]*\[\d{1,3}(?:\s*[,，、–-]\s*\d{1,3})*\](?!\()"
+)
 
 
 def run_layout(
@@ -46,8 +96,11 @@ def run_layout(
 ) -> dict[str, Any]:
     options = options or {}
     theme = THEMES.get(options.get("theme") or "") or THEMES["clean"]
-    show_credits = options.get("showCredits") is not False
-    show_sources = options.get("showSources") is not False
+    show_credits = options.get("showCredits") is True
+    show_sources = options.get("showSources") is True
+    qinglan = options.get("theme") == "qinglan"
+    show_contents = options.get("showContents") is True
+    show_follow = options.get("showFollow") is True
     insert_at = options.get("insertAt") or "after-first-paragraph"
 
     picked: dict[Any, dict[str, Any]] = {}
@@ -74,16 +127,23 @@ def run_layout(
         html_parts.append(f'<p class="sub">{esc(article["subtitle"])}</p>')
     sources = (research or {}).get("sources") or []
     articles_secs = article.get("sections") or []
-    html_parts.append(
-        f'<p class="meta">{len(articles_secs)} 节 · 约 {article.get("words")} 字'
-        f"{f' · {len(sources)} 条参考资料' if sources else ''}</p>"
-    )
     html_parts.append("</header>")
+    intro = article.get("intro") or ""
+    if not show_sources:
+        intro = _CITATIONS.sub(r"\1", intro)
+    for paragraph in split_blocks(intro):
+        md_parts.append(paragraph)
+        html_parts.append(block_to_html(paragraph))
+    contents: list[str] = []
+    contents_at = len(html_parts)
 
     # 正文 + 配图
     for sec in articles_secs:
         img = picked.get(sec.get("id"))
-        blocks = split_blocks(sec.get("markdown"))
+        section_text = sec.get("markdown") or ""
+        if not show_sources:
+            section_text = _CITATIONS.sub(r"\1", section_text)
+        blocks = split_blocks(section_text)
         fig_md = figure_markdown(img, show_credits) if img else ""
         fig_html = figure_html(img, show_credits) if img else ""
 
@@ -95,12 +155,27 @@ def run_layout(
                 md_parts.append(fig_md)
                 html_parts.append(fig_html)
             md_parts.append(b)
-            html_parts.append(block_to_html(b))
+            heading = re.match(r"^##[ \t]+(.+)$", b) if qinglan or show_contents else None
+            if heading:
+                number = f"{len(contents) + 1:02d}"
+                title = re.sub(r"^\d+[.、．](?!\d)\s*", "", heading[1]) if qinglan else heading[1]
+                label = re.sub(r"!?\[([^]]*)\]\([^)]+\)", r"\1", title)
+                contents.append(f'<a href="#sec-{number}"><b>{number}</b>{inline(label)}</a>')
+                html_parts.append(
+                    f'<h2 id="sec-{number}" data-number="{number}"><span>{inline(title)}</span></h2>'
+                )
+            else:
+                html_parts.append(block_to_html(b))
 
         # 段落太少时图还没插进去，补在末尾
         if fig_md and len(blocks) <= pos:
             md_parts.append(fig_md)
             html_parts.append(fig_html)
+
+    if show_contents and len(contents) > 1:
+        html_parts.insert(contents_at, f'<nav>📌 本文看点{"".join(contents)}</nav>')
+    if qinglan and not show_follow:
+        html_parts.append('<p class="end">END</p>')
 
     # 参考资料
     if show_sources and sources:
@@ -128,11 +203,26 @@ def run_layout(
             )
         html_parts.append("</ol>")
 
+    if show_follow:
+        md_parts.extend(_FOLLOW_PARAGRAPHS)
+        if qinglan:
+            html_parts.append('<p class="end">END</p>')
+        html_parts.append('<footer class="follow">')
+        html_parts.extend(f"<p>{inline(text)}</p>" for text in _FOLLOW_PARAGRAPHS)
+        html_parts.append("</footer>")
+
     markdown = "\n\n".join(md_parts)
     html = wrap_html("\n".join(html_parts), theme, article.get("title"))
 
     return {
         "theme": options.get("theme") or "clean",
+        "options": {
+            "insertAt": insert_at,
+            "showCredits": show_credits,
+            "showSources": show_sources,
+            "showContents": show_contents,
+            "showFollow": show_follow,
+        },
         "markdown": markdown,
         "html": html,
         "imageCount": len(picked),
@@ -141,7 +231,8 @@ def run_layout(
 
 
 def collect_used_indexes(article: dict[str, Any], total: int) -> list[int]:
-    used: set[int] = set()
+    used = {int(index) for index in re.findall(r"\[(\d{1,3})\]", article.get("intro") or "")
+            if int(index) < total}
     for s in article.get("sections") or []:
         for n in s.get("sourceIndexes") or []:
             if isinstance(n, (int, float)) and 0 <= n < total:
@@ -186,6 +277,8 @@ def figure_html(img: dict[str, Any], show_credits: bool) -> str:
         if img.get("kind") == "generated"
         else '<span class="tag org">原图</span>'
     )
+    if img.get("kind") == "uploaded":
+        tag = '<span class="tag org">上传图片</span>'
     return (
         f'<figure><img src="{esc(img.get("imageUrl"))}" alt="{esc(cap)}" loading="lazy">'
         f"<figcaption>{tag}{esc(cap)}{credit_html}</figcaption></figure>"
@@ -260,7 +353,6 @@ _HTML_TEMPLATE = """<!doctype html>
   .cover{width:100%;border-radius:12px;margin-bottom:28px;display:block}
   h1{font-size:34px;line-height:1.35;margin:0 0 12px;letter-spacing:-.01em}
   .sub{font-size:19px;color:var(--sub);margin:0 0 14px;line-height:1.6}
-  .meta{font-size:13px;color:var(--sub);margin:0;padding-bottom:20px;border-bottom:1px solid color-mix(in srgb,var(--sub) 25%,transparent)}
   h2{font-size:23px;margin:44px 0 16px;padding-left:12px;border-left:4px solid var(--ac);line-height:1.4}
   h3{font-size:19px;margin:32px 0 12px}
   p{margin:0 0 20px;text-align:justify}
@@ -282,7 +374,17 @@ _HTML_TEMPLATE = """<!doctype html>
   .refs li{margin:10px 0}
   .refs .src{opacity:.75}
   .refs .idx{opacity:.5;font-size:12px}
-</style></head>
+  nav a{display:block;padding:8px 0}
+  nav b{padding-right:12px}
+  .follow{margin:24px 0;padding:22px 20px;border-radius:4px;
+    background:var(--soft,color-mix(in srgb,var(--ac) 9%,var(--bg)))}
+  .end + .follow{margin-top:0}
+  .follow p{margin:0 0 18px;font-size:16px;line-height:1.9;letter-spacing:normal;text-align:left}
+  .follow p:last-child{margin:0}
+  .follow strong{font-weight:700}
+  .follow p:first-child strong{display:inline-block;background:var(--ac);color:var(--bg);
+    padding:4px 14px;border-radius:4px}
+__THEME_CSS__</style></head>
 <body><article class="wrap">
 __BODY__
 </article></body></html>"""
@@ -290,7 +392,8 @@ __BODY__
 
 def wrap_html(body: str, t: dict[str, str], title: Any) -> str:
     return (
-        _HTML_TEMPLATE.replace("__TITLE__", esc(title))
+        _HTML_TEMPLATE.replace("__THEME_CSS__", t.get("css", ""))
+        .replace("__TITLE__", esc(title))
         .replace("__BG__", t["bg"])
         .replace("__FG__", t["fg"])
         .replace("__ACCENT__", t["accent"])

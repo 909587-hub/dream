@@ -7,14 +7,50 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date
 from typing import Any
 
 from app.pipeline.common import noop, report
 from app.providers.llm import complete_json
 from app.providers.search import search
 
-ANGLE_SYSTEM = """你是资料调研策划。把用户的选题拆成 4-6 个互补的检索角度，覆盖：事实与数据、最新进展、不同立场、背景脉络、影响与争议。
-只返回 JSON：{"angles":["检索词1","检索词2"]}
+BRIEF_FIELDS = ("genre", "theme", "hook", "question", "thesis", "audience", "avoid", "takeaway")
+
+BRIEF_SYSTEM = """你是选题编辑，只规划文章，不设计搜索词。先读用户的补充要求，再看标题。明确要求的分析对象和范围不可缩小、替换或扩大。标题中的人物、产品、热点和比喻只是入口，不能推定为分析对象。
+若要求分析行业现状，theme 必须保留该行业全称，question、thesis、takeaway 都从行业层面出发，比较多种应用或参与者；不能改成某个工具的工作流、单一案例、人物考证或技术测评。若明确要求聚焦某个细分领域，则尊重该限定。
+比喻要联系选题背后的现实变化，不能擅自解释成字面行为。不要假设标题中的观点已经证实。每项一句简洁中文。
+只返回 JSON：{"genre":"体裁","theme":"分析对象与范围","hook":"热点引子","question":"核心问题","thesis":"待检验的初步观点","audience":"读者","avoid":"避免方向","takeaway":"读者收获"}。"""
+
+
+async def preview_brief(topic: str, notes: str) -> dict[str, str]:
+    sector = re.search(
+        r'(?:分析|解读|探讨|观察|梳理|剖析)(?:一下)?(?:当前|当下|目前)?'
+        r'([^，。；\n]{1,30}?(?:行业|产业|市场))(?:的)?(?:现状|趋势|格局|变化|发展)', notes
+    )
+    if sector:
+        scope = sector.group(1).strip()
+        metaphor = re.match(r'[「“《]([^」”》]{1,30})[」”》]', topic.strip())
+        prompt = (f'用户要求：{notes}\n分析范围：{scope}整体。标题另作引子，不推测标题内容。'
+                  '围绕用户指定的行业变化展开，结合多个应用领域。不要自行预设行业降温或停滞。')
+        if metaphor:
+            prompt += (f'\n引子：{metaphor.group(1)}。核心问题须解释这个说法为何引起共鸣，'
+                       '联系行业迭代速度、企业和个人如何权衡当下投入与等待，不能脱离引子写行业概览。')
+    else:
+        prompt = f'补充要求：{notes}\n原始标题：{topic}'
+    plan, _ = await complete_json(
+        'outline', system=BRIEF_SYSTEM, prompt=prompt
+    )
+    if sector and isinstance(plan, dict):
+        plan['hook'] = f'从「{topic}」切入，只作引子，转向{scope}整体。'
+    if not isinstance(plan, dict) or not all(
+        isinstance(plan.get(key), str) and plan[key].strip() for key in BRIEF_FIELDS
+    ):
+        raise ValueError('创作方向不完整，请重试或手动填写')
+    return {key: plan[key].strip()[:800] for key in BRIEF_FIELDS}
+
+ANGLE_SYSTEM = """你是主编兼资料调研策划。先从补充要求理解真正的创作目的，区分热点引子和文章主题，不要按字面解读比喻。
+再围绕核心问题设计4-6个互补检索词，至多一组考证引子，其余寻找关键事实、真实案例、数据和反证，检验而非证明初步观点。
+只返回 JSON：{"brief":{"genre":"体裁","theme":"真正主题","hook":"切入点","question":"核心问题","thesis":"可修正的初步判断","audience":"目标读者","avoid":"避免方向","takeaway":"读者收获"},"angles":["检索词1","检索词2"]}
 检索词要像真人搜索那样具体，可带时间限定，不要太长。"""
 
 DIGEST_SYSTEM = """你是资料整理编辑。根据给定的检索结果，为选题整理一份写作资料包。
@@ -22,7 +58,7 @@ DIGEST_SYSTEM = """你是资料整理编辑。根据给定的检索结果，为�
 {
   "summary": "300字以内的选题全景概述",
   "angles": ["建议的切入角度1", "角度2", "角度3"],
-  "facts": [{"point":"一条关键事实或数据","sourceIndex":0}],
+  "facts": [{"point":"一条关键事实或数据","kind":"事实/案例/数据/反证/背景之一","sourceIndex":0}],
   "quotes": [{"text":"值得引用的原话或权威表态","speaker":"说话人","sourceIndex":0}],
   "gaps": ["资料中仍缺失、写作时需注意的信息"]
 }
@@ -39,24 +75,37 @@ async def _safe_search(query: str) -> dict[str, Any] | None:
         return None
 
 
-async def run_research(topic: str, notes: str = "", on_progress: Any = noop) -> dict[str, Any]:
-    await report(on_progress, {"stage": "angles", "message": "正在拆解检索角度…"})
+async def run_research(topic: str, notes: str = "", on_progress: Any = noop,
+                       *, confirmed: dict[str, str] | None = None) -> dict[str, Any]:
+    await report(on_progress, {"stage": "angles", "message": "正在分析创作意图，规划论据与反例…"})
 
     angles: list[str] = []
+    brief = confirmed or {}
+    scope = brief.get('theme') or topic
+    system = ANGLE_SYSTEM
+    prompt = f"选题：{topic}{f'\n补充要求：{notes}' if notes else ''}"
+    if confirmed:
+        system = ('只返回 JSON {"angles":["具体检索词"]}。不得改写已确认方向。生成4至6个互补搜索词，'
+                  '至少三组直接检验主题与核心问题，覆盖多种场景、案例和反证，至多一组涉及热点引子。')
+        prompt = f'当前日期：{date.today()}。已确认的创作方向：{brief}'
     try:
         data, _comp = await complete_json(
             "outline",
-            system=ANGLE_SYSTEM,
-            prompt=f"选题：{topic}{f'\n补充要求：{notes}' if notes else ''}",
+            system=system,
+            prompt=prompt,
         )
         raw_angles = data.get("angles") or [] if isinstance(data, dict) else []
         if not isinstance(raw_angles, list):
             raw_angles = []
         angles = [a for a in raw_angles if isinstance(a, str) and a.strip()][:6]
+        plan = data.get("brief") if isinstance(data, dict) else None
+        if not confirmed and isinstance(plan, dict):
+            brief = {key: plan[key].strip()[:800] for key in BRIEF_FIELDS
+                     if isinstance(plan.get(key), str) and plan[key].strip()}
     except Exception:  # noqa: BLE001 — 与旧版一致，失败走默认角度
         angles = []
     if not angles:
-        angles = [topic, f"{topic} 最新进展", f"{topic} 影响 分析"]
+        angles = [scope, f"{scope} 最新进展", f"{scope} 影响 分析"]
 
     await report(
         on_progress,
@@ -92,6 +141,7 @@ async def run_research(topic: str, notes: str = "", on_progress: Any = noop) -> 
 
     if not sources:
         return {
+            "brief": brief,
             "topic": topic,
             "angles": angles,
             "sources": [],
@@ -119,8 +169,9 @@ async def run_research(topic: str, notes: str = "", on_progress: Any = noop) -> 
             "outline",
             system=DIGEST_SYSTEM,
             prompt=(
-                f"选题：{topic}{f'\n补充要求：{notes}' if notes else ''}"
-                f"\n\n检索结果：\n{source_block}"
+                f"选题：{scope}{f'\n补充要求：{notes}' if notes and not confirmed else ''}"
+                + (f"\n创作方向（观点待检验）：{brief}" if brief else "")
+                + f"\n\n检索结果：\n{source_block}"
             ),
         )
         data = data if isinstance(data, dict) else {}
@@ -145,6 +196,7 @@ async def run_research(topic: str, notes: str = "", on_progress: Any = noop) -> 
         }
 
     return {
+        "brief": brief,
         "topic": topic,
         "angles": angles,
         "sources": sources,

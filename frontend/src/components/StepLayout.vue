@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { previewUrl } from '../api/projects'
+import { readPreferences } from '../utils/preferences'
 import { useHealthStore } from '../stores/health'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
@@ -12,23 +13,41 @@ const projects = useProjectsStore()
 const health = useHealthStore()
 const ui = useUiStore()
 
-const theme = ref(props.project.layout?.theme || 'clean')
+const theme = ref('clean')
 const insertAt = ref('after-first-paragraph')
-const showCredits = ref(true)
-const showSources = ref(true)
+const showCredits = ref(false)
+const showSources = ref(false)
+const showContents = ref(false)
+const showFollow = ref(false)
 const laying = ref(false)
 const previewTick = ref(0)
+const narrow = ref(false)
+const changed = computed(() => {
+  const saved = props.project.layout
+  const options = saved?.options
+  return !!saved && (theme.value !== saved.theme ||
+    insertAt.value !== (options?.insertAt ?? 'after-first-paragraph') ||
+    showCredits.value !== !!options?.showCredits || showSources.value !== !!options?.showSources ||
+    showContents.value !== !!options?.showContents || showFollow.value !== !!options?.showFollow)
+})
 
 const themes = computed(() =>
   health.data?.themes?.length ? health.data.themes : [{ key: 'clean', label: '简洁白' }],
 )
 
 watch(
-  () => [props.project.id, props.project.layout?.theme] as const,
+  () => [props.project.id, props.project.layout] as const,
   () => {
-    theme.value = props.project.layout?.theme || 'clean'
+    const options = props.project.layout?.options
+    theme.value = props.project.layout?.theme || readPreferences().theme
+    insertAt.value = options?.insertAt ?? 'after-first-paragraph'
+    showCredits.value = options?.showCredits ?? false
+    showSources.value = options?.showSources ?? false
+    showContents.value = options?.showContents ?? false
+    showFollow.value = options?.showFollow ?? false
     previewTick.value += 1
   },
+  { immediate: true },
 )
 
 async function runLayout(): Promise<void> {
@@ -40,8 +59,9 @@ async function runLayout(): Promise<void> {
       insertAt: insertAt.value,
       showCredits: showCredits.value,
       showSources: showSources.value,
+      showContents: showContents.value,
+      showFollow: showFollow.value,
     })
-    previewTick.value += 1
     ui.notify('排版已更新')
   } catch (e) {
     ui.notify(e instanceof Error ? e.message : String(e), true)
@@ -49,75 +69,76 @@ async function runLayout(): Promise<void> {
     laying.value = false
   }
 }
-
-async function copyMarkdown(): Promise<void> {
-  if (!props.project.layout) return
-  try {
-    await navigator.clipboard.writeText(props.project.layout.markdown)
-    ui.notify('完整 Markdown 已复制')
-  } catch {
-    ui.notify('复制失败，请手动选择文本复制', true)
-  }
-}
 </script>
 
 <template>
-  <div class="card">
-    <h3>排版</h3>
-    <p class="desc">把正文、选定配图、图片来源和参考资料合成最终稿，可直接预览和导出。</p>
+  <aside class="card layout-controls step-actions" aria-label="排版操作栏">
+    <h3>排版设置</h3>
+    <p class="desc">选择主题和配图位置，按需添加以下内容。</p>
     <div class="row">
       <div>
-        <label>主题</label>
-        <select v-model="theme" data-testid="layout-theme">
+        <label for="layout-theme">主题</label>
+        <select id="layout-theme" v-model="theme" data-testid="layout-theme">
           <option v-for="t in themes" :key="t.key" :value="t.key">{{ t.label }}</option>
         </select>
       </div>
       <div class="grow">
-        <label>配图位置</label>
-        <select v-model="insertAt">
+        <label for="image-position">配图位置</label>
+        <select id="image-position" v-model="insertAt">
           <option value="after-first-paragraph">首段之后（推荐）</option>
           <option value="after-heading">紧跟小标题</option>
         </select>
       </div>
     </div>
-    <label style="display: flex; align-items: center; gap: 7px">
-      <input v-model="showCredits" type="checkbox" style="width: auto" />
+    <label class="check">
+      <input v-model="showCredits" type="checkbox" />
       <span>显示图片来源署名</span>
     </label>
-    <label style="display: flex; align-items: center; gap: 7px; margin-top: 6px">
-      <input v-model="showSources" type="checkbox" style="width: auto" />
-      <span>文末附参考资料列表</span>
+    <label class="check">
+      <input v-model="showContents" type="checkbox" data-testid="layout-contents" />
+      <span>本文看点 <small>至少两个章节</small></span>
     </label>
+    <label class="check">
+      <input v-model="showSources" type="checkbox" />
+      <span>参考资料与正文引用编号</span>
+    </label>
+    <label class="check">
+      <input v-model="showFollow" type="checkbox" data-testid="layout-follow" />
+      <span>文末添加公众号关注引导</span>
+    </label>
+    <p v-if="changed" class="note warn" role="status">设置尚未应用，预览和导出仍是上次排版。</p>
     <div class="acts">
       <button
-        :class="['btn', { primary: !project.layout }]"
+        :class="['btn', { primary: !project.layout || changed }]"
         data-testid="run-layout"
         :disabled="laying"
         @click="runLayout"
       >
-        {{ project.layout ? '重新排版' : '开始排版' }}
+        {{ laying ? '排版中…' : changed ? '应用更改' : project.layout ? '重新排版' : '开始排版' }}
       </button>
       <button
         v-if="project.layout"
-        class="btn primary"
+        class="btn" :class="{ primary: !changed }" :disabled="laying || changed"
         data-testid="next-cover"
         @click="emit('go', 'cover')"
       >
         下一步：生成封面 →
       </button>
-      <button v-if="project.layout" class="btn" @click="copyMarkdown">复制 Markdown</button>
     </div>
-  </div>
+  </aside>
 
   <template v-if="project.layout">
-    <div class="card">
-      <h3>预览</h3>
-      <p class="desc">
-        {{ project.layout.words }} 字 · {{ project.layout.imageCount }} 张配图{{
-          project.cover?.chosenId ? ' · 含封面' : ''
-        }}
-      </p>
+    <div class="card layout-preview">
+      <div class="preview-tools">
+        <span>{{ project.layout.words }} 字 · {{ project.layout.imageCount }} 张配图{{ project.cover?.chosenId ? ' · 含封面' : '' }}</span>
+        <div class="width-switch" role="group" aria-label="预览宽度">
+          <button :aria-pressed="!narrow" @click="narrow = false">适应窗口</button>
+          <button :aria-pressed="narrow" @click="narrow = true">手机</button>
+        </div>
+      </div>
       <iframe
+        title="排版预览"
+        :class="{ narrow }"
         :key="previewTick"
         class="frame"
         :src="previewUrl(project.id)"

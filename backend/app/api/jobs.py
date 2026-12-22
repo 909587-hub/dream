@@ -82,6 +82,18 @@ async def run_step(
     )
 
 
+@router.get("/projects/{project_id}/active-job")
+async def get_active_job(
+    project_id: str, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    """前端刷新/重新打开项目时用它恢复 loading 状态并重新接上 SSE。"""
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise NotFoundError(f"项目 {project_id} 不存在")
+    job = await job_service.active_job_for_project(session, project_id)
+    return {"job": job_service.serialize_job(job) if job is not None else None}
+
+
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     job = await job_service.get_job_or_404(session, job_id)

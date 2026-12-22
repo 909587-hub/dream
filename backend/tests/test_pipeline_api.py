@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
+from app.pipeline.layout import run_layout
 from tests.conftest import create_project, wait_job
 
 ARTICLE: dict[str, Any] = {
@@ -96,6 +101,15 @@ def seed(
     if with_cover:
         run_step(client, register, pid, "cover", COVER)
     return pid
+
+
+def test_brief_preserves_existing_article(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    url = f"/api/projects/{pid}/brief"
+    assert client.put(url, json={"theme": " "}).status_code == 400
+    project = client.put(url, json={"theme": "AI行业变化"}).json()["project"]
+    assert project["research"]["brief"]["theme"] == "AI行业变化"
+    assert project["article"] == ARTICLE
 
 
 def test_put_outline_normalizes_and_invalidates_downstream(
@@ -190,6 +204,95 @@ def test_layout_renders_with_cover_and_keeps_cover(client: TestClient, register:
     assert proj["step"] == 6
 
 
+def test_upload_illustration(client: TestClient, register: Any, tmp_path: Path) -> None:
+    pid = seed(client, register, with_illustrations=False)
+    base = f"/api/projects/{pid}"
+    upload = f"{base}/illustrate/s1/upload"
+    client.post(f"{base}/layout", json={}).raise_for_status()
+    assert client.post(upload, content=b"invalid").status_code == 400
+    buffer = BytesIO()
+    Image.new("RGB", (80, 60)).save(buffer, "PNG")
+    (tmp_path / "assets").mkdir()
+    with patch("app.api.pipeline.get_settings") as settings:
+        settings.return_value.data_dir = tmp_path
+        response = client.post(upload, content=buffer.getvalue())
+    response.raise_for_status()
+    project = response.json()["project"]
+    section = project["illustrations"]["sections"][0]
+    image = section["candidates"][0]
+    assert image["id"] == section["chosenId"] and image["kind"] == "uploaded"
+    assert (tmp_path / image["imageUrl"].lstrip("/")).read_bytes() == buffer.getvalue()
+    assert not project.get("layout") and project["cover"]
+    layout = client.post(f"{base}/layout", json={}).json()["project"]["layout"]
+    assert image["imageUrl"] in layout["html"] and image["imageUrl"] in layout["markdown"]
+
+
+def test_layout_qinglan_theme(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    res = client.post(f"/api/projects/{pid}/layout", json={"options": {"theme": "qinglan"}})
+    assert res.status_code == 200
+    proj = res.json()["project"]
+    lay = proj["layout"]
+    assert lay["theme"] == "qinglan"
+    html = lay["html"]
+    assert "--bg:#FFFFFF" in html
+    assert "--fg:#333333" in html
+    assert "--ac:#287D9C" in html
+    assert "--sub:#64748B" in html
+    assert "--gold:#B59A68" in html
+    assert "--line:#DCE8ED" in html
+    assert "--soft:#F0F7FA" in html
+    assert "--head:#263746" in html
+    assert "max-width:677px" in html
+    assert "letter-spacing:.5px" in html
+    assert "line-height:1.85" in html
+    assert "https://img/a.jpg" in lay["markdown"]
+
+
+def test_contents_and_source_visibility() -> None:
+    article = {
+        **ARTICLE,
+        "intro": "开场白 [0]。",
+        "sections": [
+            {"markdown": "## 一\n\n正文 [0][1]。补充[2, 3]。"},
+            {"markdown": "## 二\n\n[4](https://example.org) 和 `data[5]`"},
+        ],
+    }
+    hidden = run_layout(article, ILLUSTRATIONS, RESEARCH, options={"theme": "qinglan"})
+    for key in ("showContents", "showSources", "showCredits", "showFollow"):
+        assert hidden["options"][key] is False
+    assert "节 · 约" not in hidden["html"]
+    for output in (hidden["html"], hidden["markdown"]):
+        assert "正文。补充。" in output
+        assert "参考资料" not in output and "本文看点" not in output
+        assert "https://example.org" in output and "data[5]" in output
+    assert 'data-number="02"' in hidden["html"]
+    assert hidden["markdown"].index("开场白。") < hidden["markdown"].index("## 一")
+    for theme in ("clean", "qinglan"):
+        options = {"theme": theme, "showContents": True, "showSources": True}
+        shown = run_layout(article, research=RESEARCH, options=options)
+        assert "条参考资料" not in shown["html"] and "节 · 约" not in shown["html"]
+        assert "本文看点" in shown["html"] and "正文 [0][1]" in shown["html"]
+        assert shown["html"].index("开场白 [0]。") < shown["html"].index("本文看点")
+        assert "参考资料" in shown["markdown"]
+
+
+def test_follow_footer_survives_cover_choice(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    base = f"/api/projects/{pid}"
+    options = {"theme": "qinglan", "showFollow": True}
+    client.post(f"{base}/layout", json={"options": options}).raise_for_status()
+    result = client.put(f"{base}/cover/choose", json={"variantId": "cv1"})
+    assert result.json()["project"]["layout"]["options"]["showFollow"] is True
+    for path in ("preview", "export.html", "export.md"):
+        text = client.get(f"{base}/{path}").text
+        assert text.count("关注公众号") == 1
+        if path != "export.md":
+            assert text.index(">END<") < text.index("关注公众号")
+    layout = client.post(f"{base}/layout", json={}).json()["project"]["layout"]
+    assert "关注公众号" not in layout["html"] + layout["markdown"]
+
+
 def test_layout_without_illustrations_or_cover(client: TestClient, register: Any) -> None:
     pid = seed(client, register, with_illustrations=False, with_cover=False)
     res = client.post(f"/api/projects/{pid}/layout", json={"options": {"theme": "night"}})
@@ -202,6 +305,16 @@ def test_layout_without_illustrations_or_cover(client: TestClient, register: Any
     res2 = client.post(f"/api/projects/{pid}/layout")
     assert res2.status_code == 200
     assert res2.json()["project"]["layout"]["theme"] == "clean"
+
+
+def test_lock_illustration_keeps_layout(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    url = f"/api/projects/{pid}/illustrate/s1/choose"
+    assert client.post(f"/api/projects/{pid}/layout", json={}).status_code == 200
+    project = client.put(url, json={"locked": True}).json()["project"]
+    assert project["layout"] and project["illustrations"]["sections"][0]["locked"]
+    assert client.put(url, json={"candidateId": "img2"}).status_code == 400
+    assert client.put(url, json={"locked": False}).status_code == 200
 
 
 def test_choose_illustration_clears_layout_keeps_cover(client: TestClient, register: Any) -> None:
@@ -315,3 +428,107 @@ def test_pipeline_endpoints_unknown_project_404(client: TestClient) -> None:
     assert client.get("/api/projects/nope/preview").status_code == 404
     assert client.get("/api/projects/nope/export.md").status_code == 404
     assert client.get("/api/projects/nope/export.html").status_code == 404
+
+
+def test_put_article_updates_sections_and_invalidates_downstream(
+    client: TestClient, register: Any
+) -> None:
+    p = create_project(client)
+    run_step(client, register, p["id"], "research", RESEARCH)
+    run_step(client, register, p["id"], "outline", OUTLINE)
+    run_step(
+        client,
+        register,
+        p["id"],
+        "content",
+        {
+            **ARTICLE,
+            "sections": [
+                {
+                    "id": "s1",
+                    "heading": "一",
+                    "markdown": "## 一\n\n旧正文内容。",
+                    "words": 6,
+                    "imageHint": "机房",
+                    "sourceIndexes": [0],
+                },
+                {"id": "s2", "heading": "二", "markdown": "## 二\n\n第二节。", "words": 4},
+            ],
+        },
+    )
+    run_step(client, register, p["id"], "illustrate", ILLUSTRATIONS)
+    run_step(client, register, p["id"], "cover", COVER)
+    client.post(f"/api/projects/{p['id']}/layout", json={})
+
+    res = client.put(
+        f"/api/projects/{p['id']}/article",
+        json={
+            "article": {
+                "sections": [
+                    {"id": "s1", "markdown": "## 新标题\n\n改过的正文 hello world。"},
+                    {"id": "s2", "markdown": "## 二\r\n\r\n第二节也改了。 "},
+                ]
+            }
+        },
+    )
+    assert res.status_code == 200, res.text
+    proj = res.json()["project"]
+    art = proj["article"]
+    assert art["sections"][0]["heading"] == "新标题"
+    assert art["sections"][0]["markdown"] == "## 新标题\n\n改过的正文 hello world。"
+    assert art["sections"][0]["words"] == 10  # 标题 3 + 正文 5 个汉字 + hello world 2 个词
+    assert art["sections"][0]["imageHint"] == "机房"
+    assert art["sections"][0]["sourceIndexes"] == [0]
+    assert art["sections"][1]["markdown"] == "## 二\n\n第二节也改了。"
+    assert art["markdown"] == "\n\n".join(s["markdown"] for s in art["sections"])
+    assert art["words"] == sum(s["words"] for s in art["sections"])
+    # 正文变了，下游产物与评审全部失效
+    assert proj["illustrations"] is None
+    assert proj["layout"] is None
+    assert proj["cover"] is None
+    assert proj["review"] is None
+    assert proj["research"] is not None
+    assert proj["outline"] is not None
+    assert proj["step"] == 3
+
+
+def test_put_article_validation_errors(client: TestClient, register: Any) -> None:
+    p = create_project(client)
+    url = f"/api/projects/{p['id']}/article"
+    res = client.put(url, json={"article": {"sections": [{"id": "s1", "markdown": "x"}]}})
+    assert res.status_code == 400
+    assert res.json()["error"]["message"] == "还没有正文"
+
+    run_step(client, register, p["id"], "research", RESEARCH)
+    run_step(client, register, p["id"], "outline", OUTLINE)
+    run_step(client, register, p["id"], "content", ARTICLE)
+    cases = [
+        ({"article": {}}, "正文不能为空"),
+        ({"article": {"sections": []}}, "正文不能为空"),
+        ({"article": {"sections": [{"id": "s1", "markdown": "   "}]}}, "章节内容不能为空"),
+        ({"article": {"sections": [{"id": "s1", "markdown": 123}]}}, "章节内容必须是文本"),
+        ({"article": {"sections": ["bad"]}}, "章节格式不正确"),
+        (
+            {
+                "article": {
+                    "sections": [{"id": "s1", "markdown": "a"}, {"id": "s1", "markdown": "b"}]
+                }
+            },
+            "章节 id 重复：s1",
+        ),
+        (
+            {
+                "article": {
+                    "sections": [{"id": "s1", "markdown": "a"}, {"id": "sx", "markdown": "b"}]
+                }
+            },
+            "未知章节：sx",
+        ),
+        ({"article": {"sections": [{"id": "sx", "markdown": "a"}]}}, "未知章节：sx"),
+    ]
+    for body, message in cases:
+        res = client.put(url, json=body)
+        assert res.status_code == 400, body
+        assert res.json()["error"]["message"] == message
+
+    assert client.put("/api/projects/nope/article", json={"article": {}}).status_code == 404

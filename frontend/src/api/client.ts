@@ -43,7 +43,9 @@ export async function apiSend<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   const init: RequestInit = { method, headers }
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    init.body = body
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(body)
   }

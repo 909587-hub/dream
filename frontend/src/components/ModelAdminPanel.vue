@@ -252,7 +252,6 @@ onMounted(() => {
         <datalist :id="`mm-dl-${r.name}`">
           <option v-for="m in modelOptions(roleDrafts[r.name]!.provider)" :key="m" :value="m" />
         </datalist>
-        <span :class="['st', r.ready ? 'ok' : 'no', 'mm-st']">{{ r.ready ? '✓' : '✗' }}</span>
         <button
           class="btn sm"
           :disabled="savingRole === r.name"

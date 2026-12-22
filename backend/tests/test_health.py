@@ -15,7 +15,8 @@ def test_health_shape():
     for r in body["roles"]:
         assert {"role", "label", "provider", "model", "ready", "reason"} <= set(r)
 
-    assert [t["key"] for t in body["themes"]] == ["clean", "paper", "night"]
+    assert [t["key"] for t in body["themes"]] == ["clean", "paper", "night", "qinglan"]
+    assert {"key": "qinglan", "label": "青蓝古金"} in body["themes"]
     assert [s["key"] for s in body["coverStyles"]] == ["photo", "editorial", "tech", "minimal"]
 
     assert body["imagePolicy"]["minWidth"] == 480

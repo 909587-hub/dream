@@ -288,3 +288,36 @@ def test_stale_running_jobs_recovered_on_startup(db_url: str):
         assert res.json()["job"]["step"] == "research"
         assert res.json()["job_id"] != "jstale"
     reset_db()
+
+
+def test_active_job_endpoint_reports_running_job(client: TestClient, register):
+    started = threading.Event()
+    release = threading.Event()
+
+    async def handler(ctx: Any) -> dict[str, Any]:
+        started.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return {"ok": True}
+
+    register("research", handler)
+    p = create_project(client)
+    url = f"/api/projects/{p['id']}/active-job"
+    assert client.get(url).json() == {"job": None}
+
+    res = client.post(f"/api/projects/{p['id']}/steps/research", json={})
+    assert res.status_code == 202
+    job_id = res.json()["job_id"]
+    assert started.wait(2)
+
+    active = client.get(url).json()["job"]
+    assert active is not None
+    assert active["id"] == job_id
+    assert active["step"] == "research"
+    assert active["status"] in ("queued", "running")
+
+    release.set()
+    wait_job(client, job_id, ("succeeded",))
+    assert client.get(url).json() == {"job": None}
+
+    assert client.get("/api/projects/nope/active-job").status_code == 404

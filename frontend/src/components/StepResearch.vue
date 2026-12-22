@@ -1,94 +1,41 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import DegradedNote from './DegradedNote.vue'
 import { useStepJob } from '../composables/useStepJob'
-import { useProjectsStore } from '../stores/projects'
-import { useUiStore } from '../stores/ui'
 import type { Project } from '../types/project'
 
 const props = defineProps<{ project: Project }>()
-const emit = defineEmits<{ go: [step: 'outline'] }>()
-const projects = useProjectsStore()
-const ui = useUiStore()
+const emit = defineEmits<{ go: [step: 'topic' | 'outline'] }>()
 const { job, runStep } = useStepJob()
-
-const topic = ref(props.project.topic)
-const notes = ref(props.project.notes || '')
-const words = ref(props.project.requirements.words)
-const style = ref(props.project.requirements.style)
-
 const research = computed(() => props.project.research)
 const digest = computed(() => research.value?.digest ?? null)
-
-watch(
-  () => props.project.id,
-  () => {
-    topic.value = props.project.topic
-    notes.value = props.project.notes || ''
-    words.value = props.project.requirements.words
-    style.value = props.project.requirements.style
-  },
-)
+const brief = computed(() => props.project.requirements.brief ?? research.value?.brief)
+const changed = computed(() => research.value && JSON.stringify(brief.value) !== JSON.stringify(research.value.brief))
+const busy = computed(() => job.busyFor(props.project.id))
 
 async function start(): Promise<void> {
-  if (job.busy) return
-  const t = topic.value.trim() || props.project.topic
-  const requirements = {
-    ...props.project.requirements,
-    words: Number(words.value) || props.project.requirements.words,
-    style: style.value || props.project.requirements.style,
-  }
-  try {
-    await projects.updateMeta(props.project.id, { topic: t, notes: notes.value, requirements })
-  } catch (e) {
-    ui.notify(e instanceof Error ? e.message : String(e), true)
-    return
-  }
-  const ok = await runStep('research')
-  if (ok) emit('go', 'outline')
+  if (busy.value) return
+  if (props.project.outline && !window.confirm('重新搜集会清除原大纲、正文和后续成果，确定继续吗？')) return
+  await runStep('research', brief.value?.theme ? { brief: brief.value } : {})
 }
 </script>
 
 <template>
-  <div class="card">
-    <h3>选题与资料搜集</h3>
-    <p class="desc">
-      把选题拆成多个检索角度并发搜索，再归纳成结构化的写作资料包。资料编号会在正文里以 [n] 形式溯源。
-    </p>
-    <label>选题</label>
-    <textarea v-model="topic" data-testid="research-topic" rows="2"></textarea>
-    <label>补充要求</label>
-    <textarea
-      v-model="notes"
-      data-testid="research-notes"
-      rows="2"
-      placeholder="想强调的角度、必须覆盖的内容…"
-    ></textarea>
-    <div class="row">
-      <div>
-        <label>目标字数</label>
-        <input v-model.number="words" data-testid="research-words" type="number" :min="500" step="100" />
-      </div>
-      <div class="grow">
-        <label>语言风格</label>
-        <input v-model="style" />
-      </div>
-    </div>
+  <aside class="card step-actions" aria-label="资料操作栏">
+    <h3>资料搜集</h3>
+    <p class="desc">根据已确认的方向搜索事实、案例和反证。</p>
     <div class="acts">
-      <button class="btn primary" data-testid="run-research" :disabled="job.busy" @click="start">
-        {{ project.research ? '重新搜集资料' : '开始搜集资料' }}
-      </button>
-      <button
-        v-if="project.research"
-        class="btn"
-        data-testid="next-outline"
-        @click="emit('go', 'outline')"
-      >
-        下一步：生成大纲 →
-      </button>
+      <button class="btn primary" data-testid="run-research" :disabled="busy" @click="start">{{ research ? '重新搜集资料' : '开始搜集资料' }}</button>
+      <button class="btn" :disabled="busy" @click="emit('go', 'topic')">返回修改选题</button>
+      <button v-if="research && !changed" class="btn" data-testid="next-outline" :disabled="busy" @click="emit('go', 'outline')">下一步：生成大纲 →</button>
     </div>
+  </aside>
+  <div class="card">
+    <h3>{{ brief?.theme || project.topic }}</h3>
+    <p v-if="brief?.question">{{ brief.question }}</p>
+    <p v-if="brief?.thesis" class="desc">{{ brief.thesis }}</p>
+    <p v-if="changed" class="note warn">创作方向已修改，下方仍是旧资料，请重新搜集。</p>
   </div>
-
   <template v-if="research">
     <DegradedNote :degraded="research.degraded" :note="research.note" />
 

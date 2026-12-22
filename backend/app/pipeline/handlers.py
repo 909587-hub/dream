@@ -17,6 +17,7 @@ from app.pipeline import layout as layout_pipeline
 from app.pipeline import outline as outline_pipeline
 from app.pipeline import research as research_pipeline
 from app.pipeline import review as review_pipeline
+from app.pipeline.author import author_context
 from app.pipeline.common import report
 from app.services.artifacts import current_fields, save_artifact
 from app.workers.context import JobContext
@@ -35,6 +36,16 @@ async def handle_research(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
         project, _arts = await _load(session, ctx.project_id)
         topic, notes = project.topic, project.notes
+        requirements = project.requirements or {}
+        notes = "\n".join(filter(None, [notes, requirements.get("extra")])) + author_context(requirements)
+    brief = ctx.params.get('brief')
+    if brief is not None:
+        if not isinstance(brief, dict) or any(
+            key not in research_pipeline.BRIEF_FIELDS or not isinstance(value, str) or len(value) > 800
+            for key, value in brief.items()
+        ) or not brief.get('theme', '').strip():
+            raise ValueError('请填写有效的文章主题')
+        return await research_pipeline.run_research(topic, notes, on_progress=ctx.emit, confirmed=brief)
     return await research_pipeline.run_research(topic, notes, on_progress=ctx.emit)
 
 
@@ -43,6 +54,8 @@ async def handle_outline(ctx: JobContext) -> dict[str, Any]:
         project, arts = await _load(session, ctx.project_id)
         topic = project.topic
         requirements = dict(project.requirements or {})
+        if project.notes:
+            requirements['notes'] = project.notes
         research = arts.get("research")
     await report(ctx.emit, {"stage": "outline", "message": "正在生成大纲…"})
     return await outline_pipeline.run_outline(topic, research, requirements)
@@ -50,10 +63,18 @@ async def handle_outline(ctx: JobContext) -> dict[str, Any]:
 
 async def handle_content(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
-        _project, arts = await _load(session, ctx.project_id)
+        project, arts = await _load(session, ctx.project_id)
+        requirements = project.requirements or {}
+        context = f"\n\n原始选题：{project.topic}"
+        if project.notes:
+            context += f"\n选题备注：{project.notes}"
+        if requirements.get('extra'):
+            context += f"\n写作要求：{requirements['extra']}"
+        context += author_context(requirements)
     outline = arts.get("outline")
     if not outline:
         raise ValueError("请先生成大纲")
+    outline = {**outline, "authorContext": context}
     return await content_pipeline.run_content(outline, arts.get("research"), on_progress=ctx.emit)
 
 
@@ -63,12 +84,14 @@ async def handle_illustrate(ctx: JobContext) -> dict[str, Any]:
     article = arts.get("article")
     if not article:
         raise ValueError("请先生成正文")
-    verify = bool(ctx.params.get("verify"))
     return await illustrate_pipeline.run_illustrate(
         article,
         arts.get("outline"),
         on_progress=ctx.emit,
-        verify=verify,
+        verify=ctx.params.get("verify", True),
+        sources=(arts.get("research") or {}).get("sources"),
+        previous=arts.get("illustrations"),
+        options=ctx.params,
     )
 
 
@@ -101,7 +124,7 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
             arts.get("illustrations"),
             arts.get("research"),
             chosen,
-            {"theme": existing_layout.get("theme")},
+            {**existing_layout.get("options", {}), "theme": existing_layout.get("theme")},
         )
         async with ctx.session_factory() as session:
             await save_artifact(
@@ -114,13 +137,14 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
 
 async def handle_review(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
-        _project, arts = await _load(session, ctx.project_id)
+        project, arts = await _load(session, ctx.project_id)
+        context = author_context(project.requirements or {})
     article = arts.get("article")
     if not article:
         raise ValueError("请先生成正文")
     return await review_pipeline.run_review(
         article,
-        outline=arts.get("outline"),
+        outline={**(arts.get("outline") or {}), "authorContext": context} if context else arts.get("outline"),
         research=arts.get("research"),
         on_progress=ctx.emit,
     )

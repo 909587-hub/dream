@@ -7,6 +7,7 @@ import { JobCanceledError, JobFailedError, useJobStore } from './job'
 vi.mock('../api/jobs', () => ({
   startStep: vi.fn(),
   getJob: vi.fn(),
+  getActiveJob: vi.fn(),
   cancelJob: vi.fn(),
   retryJob: vi.fn(),
 }))
@@ -77,24 +78,24 @@ describe('job store', () => {
     const p = store.run('p1', 'research', { verify: true })
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(jobsApi.startStep).toHaveBeenCalledWith('p1', 'research', { verify: true })
-    expect(store.busy).toBe(true)
+    expect(store.busyFor('p1')).toBe(true)
     const es = FakeEventSource.last!
 
     es.emit('progress', { message: '正在检索', index: 0, total: 3 })
-    expect(store.active?.message).toBe('正在检索 (1/3)')
-    expect(store.active?.progress?.index).toBe(0)
+    expect(store.activeFor('p1')?.message).toBe('正在检索 (1/3)')
+    expect(store.activeFor('p1')?.progress?.index).toBe(0)
 
     es.emit('retry', { attempt: 1, maxAttempts: 3, error: '超时' })
-    expect(store.active?.status).toBe('retrying')
-    expect(store.active?.message).toContain('第 1/3 次尝试失败')
+    expect(store.activeFor('p1')?.status).toBe('retrying')
+    expect(store.activeFor('p1')?.message).toContain('第 1/3 次尝试失败')
 
     es.emit('progress', { message: '正在整理资料' })
-    expect(store.active?.message).toBe('正在整理资料')
+    expect(store.activeFor('p1')?.message).toBe('正在整理资料')
 
     es.emit('done', { ok: true })
     await expect(p).resolves.toBeUndefined()
-    expect(store.busy).toBe(false)
-    expect(store.active).toBeNull()
+    expect(store.busyFor('p1')).toBe(false)
+    expect(store.activeFor('p1')).toBeNull()
     expect(es.closed).toBe(true)
   })
 
@@ -105,7 +106,7 @@ describe('job store', () => {
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     FakeEventSource.last!.emit('canceled', {})
     await expectation
-    expect(store.busy).toBe(false)
+    expect(store.busyFor('p1')).toBe(false)
   })
 
   it('rejects with JobFailedError on a named error event', async () => {
@@ -119,7 +120,7 @@ describe('job store', () => {
     FakeEventSource.last!.emit('error', { error: '缺少 API Key' })
     await expectation
     await expect(p).rejects.toBeInstanceOf(JobFailedError)
-    expect(store.busy).toBe(false)
+    expect(store.busyFor('p1')).toBe(false)
   })
 
   it('falls back to polling job state on a connection error', async () => {
@@ -131,7 +132,7 @@ describe('job store', () => {
     FakeEventSource.last!.emit('error')
     await expect(p).resolves.toBeUndefined()
     expect(jobsApi.getJob).toHaveBeenCalledWith('j1')
-    expect(store.busy).toBe(false)
+    expect(store.busyFor('p1')).toBe(false)
   })
 
   it('reports failure discovered by the polling fallback', async () => {
@@ -144,14 +145,14 @@ describe('job store', () => {
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     FakeEventSource.last!.emit('error')
     await expectation
-    expect(store.busy).toBe(false)
+    expect(store.busyFor('p1')).toBe(false)
   })
 
   it('refuses to start a second job while one is active', async () => {
     const store = useJobStore()
     const p = store.run('p1', 'research')
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
-    await expect(store.run('p1', 'outline')).rejects.toThrow('已有任务在进行中')
+    await expect(store.run('p1', 'outline')).rejects.toThrow('该项目已有任务在进行中')
     FakeEventSource.last!.emit('done', {})
     await p
   })
@@ -161,9 +162,9 @@ describe('job store', () => {
     const store = useJobStore()
     const p = store.run('p1', 'research')
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
-    await store.cancel()
+    await store.cancel('p1')
     expect(jobsApi.cancelJob).toHaveBeenCalledWith('j1')
-    expect(store.active?.message).toBe('正在取消…')
+    expect(store.activeFor('p1')?.message).toBe('正在取消…')
     FakeEventSource.last!.emit('canceled', {})
     await expect(p).rejects.toBeInstanceOf(JobCanceledError)
 
@@ -172,8 +173,88 @@ describe('job store', () => {
     FakeEventSource.last = null
     const p2 = store.run('p1', 'research')
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
-    await expect(store.cancel()).resolves.toBeUndefined()
+    await expect(store.cancel('p1')).resolves.toBeUndefined()
     FakeEventSource.last!.emit('done', {})
     await p2
+  })
+
+  it('resumes an active job after a reload and replays progress', async () => {
+    vi.mocked(jobsApi.getActiveJob).mockResolvedValue({
+      job: jobInfo('running', { id: 'j9', projectId: 'p1', step: 'content' }),
+    })
+    const store = useJobStore()
+    const attached = store.resume('p1')
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
+    expect(jobsApi.getActiveJob).toHaveBeenCalledWith('p1')
+    expect(store.busyFor('p1')).toBe(true)
+    expect(store.activeFor('p1')?.jobId).toBe('j9')
+    expect(store.activeFor('p1')?.step).toBe('content')
+    const es = FakeEventSource.last!
+    expect(es.url).toBe('/api/jobs/j9/events')
+    es.emit('progress', { message: '正在撰写第 1 节', index: 0, total: 2 })
+    expect(store.activeFor('p1')?.message).toBe('正在撰写第 1 节 (1/2)')
+    es.emit('done', {})
+    const res = await attached
+    expect(res?.step).toBe('content')
+    await res?.done
+    expect(store.busyFor('p1')).toBe(false)
+  })
+
+  it('returns null when there is no active job or the query fails', async () => {
+    vi.mocked(jobsApi.getActiveJob).mockResolvedValue({ job: null })
+    const store = useJobStore()
+    await expect(store.resume('p1')).resolves.toBeNull()
+    expect(store.busyFor('p1')).toBe(false)
+    vi.mocked(jobsApi.getActiveJob).mockResolvedValue({
+      job: jobInfo('succeeded', { id: 'j8' }),
+    })
+    await expect(store.resume('p1')).resolves.toBeNull()
+    vi.mocked(jobsApi.getActiveJob).mockRejectedValue(new Error('网络错误'))
+    await expect(store.resume('p1')).resolves.toBeNull()
+    expect(FakeEventSource.last).toBeNull()
+  })
+
+  it('keeps loading state separate per project', async () => {
+    const store = useJobStore()
+    const p = store.run('p1', 'research')
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
+    const esP1 = FakeEventSource.last!
+    expect(store.busyFor('p1')).toBe(true)
+    expect(store.busyFor('p2')).toBe(false)
+
+    // p1 在跑时 p2 仍然可以启动自己的任务，互不干扰
+    vi.mocked(jobsApi.startStep).mockResolvedValueOnce({
+      job_id: 'j2',
+      job: jobInfo('queued', { id: 'j2', projectId: 'p2', step: 'outline' }),
+    })
+    const p2 = store.run('p2', 'outline')
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBe(esP1))
+    const esP2 = FakeEventSource.last!
+    expect(store.busyFor('p2')).toBe(true)
+    expect(store.activeFor('p2')?.jobId).toBe('j2')
+    expect(store.activeFor('p1')?.jobId).toBe('j1')
+
+    // p2 先结束，只清掉 p2 的状态
+    esP2.emit('done', {})
+    await p2
+    expect(store.busyFor('p2')).toBe(false)
+    expect(store.activeFor('p2')).toBeNull()
+    expect(store.busyFor('p1')).toBe(true)
+    expect(store.activeFor('p1')?.jobId).toBe('j1')
+    expect(esP1.closed).toBe(false)
+
+    esP1.emit('done', {})
+    await p
+    expect(store.busyFor('p1')).toBe(false)
+  })
+
+  it('does not resume while another job is already attached', async () => {
+    const store = useJobStore()
+    const p = store.run('p1', 'research')
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
+    await expect(store.resume('p1')).resolves.toBeNull()
+    expect(jobsApi.getActiveJob).not.toHaveBeenCalled()
+    FakeEventSource.last!.emit('done', {})
+    await p
   })
 })

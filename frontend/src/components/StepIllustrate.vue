@@ -1,25 +1,67 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { readPreferences } from '../utils/preferences'
 import DegradedNote from './DegradedNote.vue'
 import { useStepJob } from '../composables/useStepJob'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
 import type { IllustrationCandidate, IllustrationSection, Project } from '../types/project'
 
-defineProps<{ project: Project }>()
+const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'layout'] }>()
 const projects = useProjectsStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
-const verify = ref(false)
+const preferences = readPreferences()
+const verify = ref(preferences.verify)
+const fallback = ref(preferences.fallback)
+const queries = ref<Record<string, string>>({})
+watch(() => props.project.id, () => { queries.value = {} })
+const uploading = ref('')
+const busy = computed(() => !!uploading.value || job.busyFor(props.project.id))
+const sections = computed<IllustrationSection[]>(() => {
+  const saved = props.project.illustrations?.sections ?? []
+  return props.project.article?.sections.map(section =>
+    saved.find(item => item.sectionId === section.id) ?? {
+      sectionId: section.id, heading: section.heading, candidates: [], query: '', chosenId: null,
+    }) ?? saved
+})
 
-async function find(): Promise<void> {
-  if (job.busy) return
-  await runStep('illustrate', { verify: verify.value })
+async function upload(sectionId: string, event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || busy.value) return
+  if (file.size > 10 * 1024 * 1024) return ui.notify('图片不能超过 10 MB', true)
+  uploading.value = sectionId
+  try {
+    await projects.uploadImage(sectionId, file)
+    ui.notify('图片已上传并选中，请重新排版查看效果')
+  } catch (error) {
+    ui.notify(error instanceof Error ? error.message : String(error), true)
+  } finally {
+    uploading.value = ''
+  }
+}
+
+async function find(sectionId?: string, generate = false): Promise<void> {
+  if (busy.value) return
+  await runStep('illustrate', {
+    verify: verify.value, threshold: preferences.threshold, fallback: fallback.value,
+    sectionId, generate, query: sectionId ? queries.value[sectionId]?.trim() : undefined,
+  })
+}
+
+async function toggleLock(section: IllustrationSection): Promise<void> {
+  try {
+    await projects.chooseImage(section.sectionId, section.chosenId, !section.locked)
+  } catch (error) {
+    ui.notify(error instanceof Error ? error.message : String(error), true)
+  }
 }
 
 async function choose(sec: IllustrationSection, c: IllustrationCandidate): Promise<void> {
-  if (job.busy) return
+  if (busy.value || sec.locked) return
   try {
     await projects.chooseImage(sec.sectionId, sec.chosenId === c.id ? null : c.id)
   } catch (e) {
@@ -34,27 +76,26 @@ function onImgError(e: Event): void {
 </script>
 
 <template>
-  <div class="card">
+  <aside class="card step-actions" aria-label="配图操作栏">
     <h3>章节配图</h3>
     <p class="desc">
-      按章节检索新闻报道页和官网页面，抓取页面里的原图并校验尺寸可用性，优先权威来源。点击缩略图即可换图；实在找不到原图时才回退
-      AI 生成示意图。
+      可自动找图，也可直接为每章上传 JPG、PNG 或 WebP 图片，单张不超过 10 MB。上传后自动选中，点击缩略图可换图或取消。
     </p>
-    <label style="display: flex; align-items: center; gap: 7px; margin: 0">
-      <input
-        v-model="verify"
-        data-testid="verify-images"
-        type="checkbox"
-        style="width: auto"
-      />
-      <span>用视觉模型逐张核对是否贴题（更准，但明显更慢）</span>
+    <label class="check">
+      <input v-model="verify" data-testid="verify-images" type="checkbox" />
+      <span>逐图视觉审核（增加用量和等待时间）</span>
     </label>
+    <label class="check">
+      <input v-model="fallback" type="checkbox" />
+      <span>{{ verify ? '没有达标原图' : '没有原图' }}时自动生成 AI 示意图（增加生图用量）</span>
+    </label>
+    <p class="desc">{{ verify ? `达到 ${preferences.threshold} 分自动选用，低于 ${fallback ? preferences.threshold : 70} 分尝试换词重搜。` : '关闭审核后，原图需手动选择。' }}锁定的章节不会重新找图。</p>
     <div class="acts">
       <button
         :class="['btn', { primary: !project.illustrations }]"
         data-testid="run-illustrate"
-        :disabled="job.busy"
-        @click="find"
+        :disabled="busy || sections.every(section => section.locked)"
+        @click="find()"
       >
         {{ project.illustrations ? '重新找图' : '开始找图' }}
       </button>
@@ -62,17 +103,17 @@ function onImgError(e: Event): void {
         v-if="project.illustrations"
         class="btn primary"
         data-testid="next-layout"
+        :disabled="busy"
         @click="emit('go', 'layout')"
       >
         下一步：排版 →
       </button>
     </div>
-  </div>
+  </aside>
 
-  <template v-if="project.illustrations">
-    <DegradedNote :degraded="project.illustrations.degraded" :note="project.illustrations.note" />
+    <DegradedNote v-if="project.illustrations" :degraded="project.illustrations.degraded" :note="project.illustrations.note" />
     <div
-      v-for="sec in project.illustrations.sections"
+      v-for="sec in sections"
       :key="sec.sectionId"
       class="ill"
       :data-testid="`ill-section-${sec.sectionId}`"
@@ -80,11 +121,23 @@ function onImgError(e: Event): void {
       <div class="ill-hd">
         <h4>{{ sec.heading }}</h4>
         <span class="desc" style="margin: 0">{{ sec.candidates.length }} 个候选</span>
+        <button v-if="sec.chosenId" class="btn sm" :disabled="busy" @click="toggleLock(sec)">{{ sec.locked ? '解锁' : '锁定配图' }}</button>
+        <label v-if="!sec.locked" class="btn sm upload-image" :class="{ off: busy }">
+          {{ uploading === sec.sectionId ? '上传中…' : '上传图片' }}
+          <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy"
+            :aria-label="`为${sec.heading}上传图片`" @change="upload(sec.sectionId, $event)" />
+        </label>
       </div>
-      <div class="ill-q">检索词：{{ sec.query }}</div>
+      <div v-if="sec.query" class="ill-q">检索词：{{ sec.query }}</div>
+      <div v-if="!sec.locked" class="image-search">
+        <input v-model="queries[sec.sectionId]" maxlength="160" placeholder="自定义检索词或画面描述（选填）" :disabled="busy" @keydown.enter="find(sec.sectionId)" />
+        <button class="btn sm" :disabled="busy" @click="find(sec.sectionId)">本节找图</button>
+        <button class="btn sm" :disabled="busy" @click="find(sec.sectionId, true)">AI 生图</button>
+      </div>
+      <p v-if="sec.error && sec.candidates.length && !sec.locked" class="desc">{{ sec.error }}</p>
 
-      <div v-if="!sec.candidates.length" class="note err" style="margin: 0">
-        {{ sec.error || '未找到配图' }}
+      <div v-if="!sec.candidates.length" class="desc" style="margin: 0">
+        {{ sec.error || '暂无配图，可上传本地图片或自动找图。' }}
       </div>
       <div v-else class="cands">
         <div
@@ -96,15 +149,17 @@ function onImgError(e: Event): void {
         >
           <img :src="c.imageUrl" :alt="c.caption || ''" loading="lazy" @error="onImgError" />
           <div class="info">
-            <div class="cap">{{ c.caption || c.pageTitle || '（无图注）' }}</div>
+            <div v-if="c.visionReason">{{ c.visionReason }}</div>
+            <div class="cap">{{ c.caption || c.pageTitle || (c.kind === 'uploaded' ? sec.heading : '（无图注）') }}</div>
             <div class="bot">
               <span :class="['k', c.kind === 'generated' ? 'gen' : 'org']">
-                {{ c.kind === 'generated' ? 'AI 生成' : '原图' }}
+                {{ c.kind === 'generated' ? 'AI 生成' : c.kind === 'uploaded' ? '本地上传' : '原图' }}
               </span>
               <span>{{ c.width ? `${c.width}×${c.height}` : c.siteName || '' }}</span>
               <span v-if="c.visionFit != null" :title="c.visionReason || ''">
-                贴合 {{ c.visionFit }}
+                {{ c.visionFit }} 分 · {{ c.visionFit >= preferences.threshold ? '推荐' : c.visionFit >= 70 ? '待确认' : '匹配度低' }}
               </span>
+              <span v-else-if="c.kind === 'original'">未审核</span>
               <a
                 v-if="c.pageUrl"
                 :href="c.pageUrl"
@@ -126,5 +181,4 @@ function onImgError(e: Event): void {
         </div>
       </div>
     </div>
-  </template>
 </template>

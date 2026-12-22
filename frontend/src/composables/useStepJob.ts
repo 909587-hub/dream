@@ -9,20 +9,26 @@ export function useStepJob() {
   const projects = useProjectsStore()
   const ui = useUiStore()
 
+  async function refreshAfterJob(projectId: string): Promise<void> {
+    if (projects.current?.id === projectId) await projects.refresh()
+    else await projects.loadList()
+  }
+
   async function runStep(
     step: JobStep,
     params: Record<string, unknown> = {},
   ): Promise<boolean> {
     const project = projects.current
-    if (!project || job.busy) return false
+    if (!project || job.busyFor(project.id)) return false
+    const projectId = project.id
     try {
-      await job.run(project.id, step, params)
-      await projects.refresh()
+      await job.run(projectId, step, params)
+      await refreshAfterJob(projectId)
       return true
     } catch (e) {
       if (e instanceof JobCanceledError) {
         ui.notify('任务已取消')
-        await projects.refresh()
+        await refreshAfterJob(projectId)
       } else {
         ui.notify(e instanceof Error ? e.message : String(e), true)
       }
@@ -30,5 +36,24 @@ export function useStepJob() {
     }
   }
 
-  return { job, runStep }
+  /** 页面刷新/重新进入后接上未完成的任务；返回是否接上了任务 */
+  async function resumeStep(projectId: string): Promise<boolean> {
+    if (job.busyFor(projectId)) return false
+    const attached = await job.resume(projectId)
+    if (!attached) return false
+    try {
+      await attached.done
+      await refreshAfterJob(projectId)
+    } catch (e) {
+      if (e instanceof JobCanceledError) {
+        ui.notify('任务已取消')
+        await refreshAfterJob(projectId)
+      } else {
+        ui.notify(e instanceof Error ? e.message : String(e), true)
+      }
+    }
+    return true
+  }
+
+  return { job, runStep, resumeStep }
 }

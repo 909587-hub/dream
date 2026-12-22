@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -504,7 +505,14 @@ def _isolated_model_admin() -> ModelAdmin:
     """模型管理读写临时副本：E2E 不修改仓库里的 config/models.json 和 .env。"""
     tmp = Path(tempfile.mkdtemp(prefix="dream-e2e-config-"))
     config = tmp / "models.json"
-    config.write_text(get_settings().config_path.read_text(encoding="utf-8"), encoding="utf-8")
+    raw = json.loads(get_settings().config_path.read_text(encoding="utf-8"))
+    # 角色配置以仓库当前值为准，但 E2E 断言依赖固定的角色映射，在副本里固定下来，
+    # 避免开发者通过界面切换角色供应商后 E2E 跟着挂。
+    raw.setdefault("roles", {}).setdefault("research", {}).update(
+        {"provider": "ark", "model": "doubao-seed-2-1-pro-260915"}
+    )
+    raw["roles"].setdefault("reviewer", {})["provider"] = "ark"
+    config.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
     return ModelAdmin(config, tmp / ".env")
 
 

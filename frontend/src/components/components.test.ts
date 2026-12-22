@@ -37,13 +37,13 @@ describe('StepTabs', () => {
       props: { project: makeProject({ research: {} as Project['research'] }), current: 0 },
     })
     await w.get('[data-testid="step-tab-outline"]').trigger('click')
-    expect(w.emitted('select')).toEqual([[1]])
+    expect(w.emitted('select')).toEqual([[2]])
 
     await w.get('[data-testid="step-tab-content"]').trigger('click')
     expect(w.emitted('select')).toHaveLength(1)
     expect(w.get('[data-testid="step-tab-content"]').classes()).toContain('lock')
     expect(w.get('[data-testid="step-tab-research"]').classes()).toContain('done')
-    expect(w.get('[data-testid="step-tab-research"]').classes()).toContain('on')
+    expect(w.get('[data-testid="step-tab-topic"]').classes()).toContain('on')
   })
 })
 
@@ -218,7 +218,10 @@ describe('NewTopicModal', () => {
     expect(createProject).toHaveBeenCalledWith({
       topic: '新选题',
       notes: '补充说明',
-      requirements: { words: 3000, style: '专业、克制、有信息密度', extra: '' },
+      requirements: {
+        words: 3000, style: '准确、克制、简洁', extra: '',
+        author: expect.objectContaining({ name: '科技记者' }),
+      },
     })
     expect(ui.newTopicOpen).toBe(false)
     expect(push).toHaveBeenCalledWith({ name: 'workbench', params: { id: 'new-1' } })

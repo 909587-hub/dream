@@ -169,7 +169,7 @@ dream/
 > 用量统计：provider 层（`providers/llm.py` 的三种协议与 `providers/image.py`）在每次成功调用后通过 `app/services/usage.py` 的上下文收集器上报 role / provider / model / input_tokens / output_tokens，worker 在任务收尾（成功、失败、取消、重试前）统一写入 `usage` 表；`GET /api/projects/{id}/usage` 返回按角色汇总。
 > 限流：`app/services/rate_limit.py` 的进程内滑动窗口限流，挂在步骤任务创建接口上（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限 429 `rate_limited`。
 > 交付：根目录 `Dockerfile`（Node 22 构建前端 → Python 3.12-slim 运行，依赖从 `backend/requirements.lock` 安装）、`docker-compose.yml`（`127.0.0.1:8001`、`./data` 卷、`config/models.json` 只读挂载）、`.github/workflows/ci.yml`（后端 lint/typecheck/pytest、前端 typecheck/vitest/e2e、docker build）。
-> 未做/保持现状：`usage` 的 `cost_usd` 暂记 0（单价随厂商变动，未内置价目表）；限流是单进程内存实现，多 worker 时需换成共享存储；真实模型链路仍需在有 API Key 的环境实测。
+> 未做/保持现状：`usage` 的 `cost_usd` 暂记 0（单价随厂商变动，未内置价目表）；限流是单进程内存实现，多 worker 时需换成共享存储；真实模型链路仍需在有 API Key 的环境实测（当前环境已验证方舟连通性与 `web_search` 真实检索可用，六步全链路尚待完整跑通一轮）。
 > 清理：旧版 Node 实现（`server/`、`web/`、根目录 `package.json`）已删除，仓库只保留 FastAPI + Vue 一套代码；需要对照迁移前实现时见 git 历史 `380a1ab`。
 > 旧版功能回迁：原 Node 版在 `dccf3d0` 里有的「模型管理、正文评审、选题推荐」已 1:1 移植到 FastAPI + Vue —— 后端 `services/models_admin.py` + `api/models.py`、`pipeline/review.py`（`review` job 步骤，8 项规则检查 + `reviewer` 角色独立打分）、`pipeline/topics.py` + `api/topics.py`；前端 `components/ModelAdminPanel.vue`（设置页）、`StepContent.vue` 的评审卡片、`HomeView.vue` 的选题推荐（`ui.openNewTopic(prefill)` 带入新建弹窗）。`config/models.json` 与 `.env` 的读写路径可通过 `app.state.model_admin` 注入，测试与 E2E 都使用临时副本，不触碰仓库文件。
 > E2E 补充：`e2e/workbench.spec.ts` 还覆盖首页选题推荐与预填新建、正文步骤的评审卡片（打分/维度/问题/规则检查）、设置页模型管理（切角色模型并刷新侧栏、测试连接并缓存模型候选、校验并增删供应商）。`backend/tests/e2e_app.py` 对模型管理使用临时 `ModelAdmin` 副本，假 `test_provider` 不触网。

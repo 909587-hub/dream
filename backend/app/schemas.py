@@ -9,7 +9,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 DEFAULT_STYLE = "专业、克制、有信息密度"
 
 
+class AuthorProfile(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    background: str = Field(default="", max_length=1000)
+    style: str = Field(default="", max_length=500)
+    audience: str = Field(default="", max_length=500)
+    habits: str = Field(default="", max_length=1000)
+    avoid: str = Field(default="", max_length=1000)
+    prompt: str = Field(default="", max_length=3000)
+
+
 class RequirementsIn(BaseModel):
+    brief: dict[str, str] | None = None
+    author: AuthorProfile | None = None
     words: int = Field(default=2000, ge=100, le=100_000)
     style: str = DEFAULT_STYLE
     extra: str = ""

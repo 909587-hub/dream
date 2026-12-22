@@ -49,6 +49,22 @@ async def get_job_or_404(session: AsyncSession, job_id: str) -> Job:
     return job
 
 
+async def active_job_for_project(session: AsyncSession, project_id: str) -> Job | None:
+    """该项目当前进行中（queued/running）的任务；没有则返回 None。"""
+    row = (
+        (
+            await session.execute(
+                select(Job)
+                .where(Job.project_id == project_id, Job.status.in_(ACTIVE_STATUSES))
+                .order_by(Job.created_at)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return row
+
+
 async def create_job(
     session: AsyncSession,
     *,

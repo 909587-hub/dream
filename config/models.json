@@ -20,14 +20,20 @@
       "baseUrlEnv": "OPENAI_BASE_URL",
       "baseUrl": "https://api.apinebula.org/v1",
       "apiKeyEnv": "OPENAI_API_KEY"
+    },
+    "bailian": {
+      "label": "阿里百炼",
+      "kind": "openai",
+      "baseUrl": "https://llm-xugn1tc8oofhguea.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "apiKeyEnv": "PROVIDER_BAILIAN_API_KEY"
     }
   },
   "$roleComment": "按用途声明角色。流水线只认角色名，不认具体模型。",
   "roles": {
     "research": {
       "label": "资料搜集（需联网）",
-      "provider": "ark",
-      "model": "doubao-seed-2-1-pro-260915",
+      "provider": "bailian",
+      "model": "qwen4-max",
       "api": "responses",
       "tools": [
         "web_search"
@@ -37,24 +43,24 @@
     },
     "outline": {
       "label": "大纲生成",
-      "provider": "ark",
-      "model": "doubao-seed-2-1-pro-260915",
+      "provider": "bailian",
+      "model": "qwen4-max",
       "api": "chat",
       "temperature": 0.6,
       "maxOutputTokens": 8000
     },
     "writer": {
       "label": "正文写作",
-      "provider": "ark",
-      "model": "doubao-seed-2-1-pro-260915",
+      "provider": "bailian",
+      "model": "qwen4-max",
       "api": "chat",
       "temperature": 0.75,
       "maxOutputTokens": 16000
     },
     "vision": {
       "label": "配图审核（看图判断是否贴题）",
-      "provider": "ark",
-      "model": "doubao-seed-2-1-pro-260915",
+      "provider": "bailian",
+      "model": "qwen4-max",
       "api": "chat",
       "temperature": 0.2,
       "maxOutputTokens": 2000

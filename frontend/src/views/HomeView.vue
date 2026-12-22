@@ -79,62 +79,70 @@ function useTopic(topic: SuggestedTopic): void {
 </script>
 
 <template>
-  <div class="empty" data-testid="home-empty">
-    <h2>从一个选题开始</h2>
-    <p>搜集资料 → 生成大纲 → 撰写正文 → 章节配图 → 排版 → 封面</p>
-    <button class="btn primary" data-testid="home-new-topic" @click="ui.openNewTopic()">
-      + 新建选题
-    </button>
-
-    <div v-if="recent.length" class="home-recent">
-      <div class="side-title">最近的项目</div>
-      <router-link
-        v-for="p in recent"
-        :key="p.id"
-        class="home-recent-item"
-        :to="{ name: 'workbench', params: { id: p.id } }"
-      >
-        <span class="t">{{ p.title || p.topic }}</span>
-        <span class="m">{{ p.step }}/6</span>
-      </router-link>
-    </div>
-
-    <div class="rec" data-testid="topic-recommend">
-      <div class="card">
-        <datalist id="industryList">
-          <option v-for="n in INDUSTRIES" :key="n" :value="n"></option>
-        </datalist>
-        <h3>选题推荐</h3>
-        <p class="desc">
-          选一个行业，实时搜索官网、社交平台和权威新闻的最新动态，推荐值得写的选题。
-        </p>
-        <div class="rec-bar">
-          <input
-            v-model="industry"
-            list="industryList"
-            data-testid="industry-input"
-            placeholder="选择或输入一个行业，例如：人工智能"
-            @keydown.enter.prevent="suggest"
-          />
-          <button
-            class="btn primary"
-            data-testid="suggest-topics"
-            :disabled="loading"
-            @click="suggest"
-          >
-            {{ loading ? '正在搜索…' : '搜索最新动态' }}
-          </button>
+  <div class="home" data-testid="home-empty">
+    <div class="home-inner">
+      <header class="home-hero">
+        <div>
+          <h2>从一个选题开始</h2>
+          <p>搜集资料 → 生成大纲 → 撰写正文 → 章节配图 → 排版 → 封面</p>
         </div>
+        <button class="btn primary lg" data-testid="home-new-topic" @click="ui.openNewTopic()">
+          + 新建选题
+        </button>
+      </header>
+
+      <div class="home-grid">
+        <section v-if="recent.length" class="card home-recent">
+          <div class="side-title">最近的项目</div>
+          <router-link
+            v-for="p in recent"
+            :key="p.id"
+            class="home-recent-item"
+            :to="{ name: 'workbench', params: { id: p.id } }"
+          >
+            <span class="t">{{ p.title || p.topic }}</span>
+            <span class="m">{{ p.step + Number(!!p.topicConfirmed) }}/7</span>
+          </router-link>
+        </section>
+
+        <section class="card rec" data-testid="topic-recommend">
+          <datalist id="industryList">
+            <option v-for="n in INDUSTRIES" :key="n" :value="n"></option>
+          </datalist>
+          <h3>选题推荐</h3>
+          <p class="desc">
+            选一个行业，实时搜索官网、社交平台和权威新闻的最新动态，推荐值得写的选题。
+          </p>
+          <div class="rec-bar">
+            <input
+              v-model="industry"
+              list="industryList"
+              data-testid="industry-input"
+              placeholder="选择或输入一个行业，例如：人工智能"
+              @keydown.enter.prevent="suggest"
+            />
+            <button
+              class="btn primary"
+              data-testid="suggest-topics"
+              :disabled="loading"
+              @click="suggest"
+            >
+              {{ loading ? '正在搜索…' : '搜索最新动态' }}
+            </button>
+          </div>
+        </section>
       </div>
 
-      <div v-if="loading" class="card">
-        <div class="prog" style="margin: 0">
-          <span class="spin"></span>
-          <span>正在实时搜索「{{ industry.trim() }}」的最新动态…</span>
+      <div v-if="loading" class="home-results">
+        <div class="card">
+          <div class="prog" style="margin: 0">
+            <span class="spin"></span>
+            <span>正在实时搜索「{{ industry.trim() }}」的最新动态…</span>
+          </div>
         </div>
       </div>
       <div v-else-if="error" class="note err" data-testid="topic-error">{{ error }}</div>
-      <template v-else-if="result">
+      <div v-else-if="result" class="home-results">
         <DegradedNote :degraded="result.degraded" :note="result.note" />
         <div v-if="!result.topics.length" class="note" data-testid="topic-empty">
           没有找到可推荐的选题，换个行业或关键词试试。
@@ -172,7 +180,7 @@ function useTopic(topic: SuggestedTopic): void {
             </div>
           </div>
         </div>
-      </template>
+      </div>
     </div>
   </div>
 </template>

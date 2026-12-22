@@ -293,10 +293,8 @@ test('main flow: create → research → outline → content → illustrate → 
   const frame3 = page.frameLocator('[data-testid="preview-frame"]')
   await expect(frame3.locator('img.cover')).toHaveAttribute('src', '/assets/e2e-cover-2.svg')
 
-  // ---------- 健康状态面板 ----------
-  const health = page.getByTestId('health-panel')
-  await expect(health).toContainText('联网搜索')
-  await expect(health).toContainText('待实测')
+  await expect(page.getByTestId('health-panel')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '设置', exact: true })).toBeVisible()
 
   // ---------- 删除项目 ----------
   page.once('dialog', (dialog) => void dialog.accept())
@@ -351,7 +349,7 @@ test('home lists recent projects and settings shows model/search/catalog details
 
   // 直接访问 /settings：验证 history 路由由后端回退到 index.html
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: '模型与服务' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible()
 
   // ---------- 模型管理（读写临时配置副本，不影响仓库文件） ----------
   await expect(page.getByTestId('model-admin')).toBeVisible()
@@ -360,7 +358,6 @@ test('home lists recent projects and settings shows model/search/catalog details
   await expect(page.getByTestId('role-row-writer')).toContainText('正文写作')
   await expect(page.getByTestId('role-provider-research')).toHaveValue('ark')
   await expect(page.getByTestId('role-model-research')).toHaveValue('doubao-seed-2-1-pro-260915')
-  await expect(page.getByTestId('role-row-research').locator('.st')).toHaveClass(/ok/)
   await expect(page.getByTestId('provider-card-ark')).toContainText('密钥来自环境变量 ARK_API_KEY')
   // 被角色占用的供应商不能删除
   await expect(page.getByTestId('provider-delete-ark')).toBeDisabled()
@@ -369,7 +366,7 @@ test('home lists recent projects and settings shows model/search/catalog details
   await page.getByTestId('role-model-reviewer').fill('e2e-reviewer-2')
   await page.getByTestId('role-save-reviewer').click()
   await expect(page.getByTestId('toast')).toHaveText('已切换 正文评审（参考打分）：ark / e2e-reviewer-2')
-  await expect(page.getByTestId('health-panel')).toContainText('e2e-reviewer-2')
+  await expect(page.getByTestId('role-model-reviewer')).toHaveValue('e2e-reviewer-2')
 
   // 测试供应商连通性（E2E 后端返回假模型列表，不触网）
   await page.getByTestId('provider-test-ark').click()

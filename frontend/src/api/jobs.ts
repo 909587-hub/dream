@@ -17,6 +17,12 @@ export function getJob(jobId: string): Promise<{ job: JobInfo }> {
   return apiGet<{ job: JobInfo }>(`/jobs/${encodeURIComponent(jobId)}`)
 }
 
+export function getActiveJob(projectId: string): Promise<{ job: JobInfo | null }> {
+  return apiGet<{ job: JobInfo | null }>(
+    `/projects/${encodeURIComponent(projectId)}/active-job`,
+  )
+}
+
 export function cancelJob(jobId: string): Promise<{ job: JobInfo }> {
   return apiSend<{ job: JobInfo }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, 'POST')
 }

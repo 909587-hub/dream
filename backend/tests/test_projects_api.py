@@ -5,6 +5,16 @@ from fastapi.testclient import TestClient
 from tests.conftest import create_project
 
 
+def test_confirm_topic_without_research(client: TestClient):
+    project = create_project(client)
+    url = f"/api/projects/{project['id']}"
+    brief = {"theme": "行业分析"}
+    assert client.put(url, json={"requirements": {"brief": brief}}).status_code == 200
+    saved = client.get(url).json()["project"]
+    assert saved["requirements"]["brief"] == brief and saved["research"] is None
+    assert client.get("/api/projects").json()["projects"][0]["topicConfirmed"]
+
+
 def test_create_list_get_update_delete(client: TestClient):
     p = create_project(client, "  国产 AI 芯片  ")
     assert p["topic"] == "国产 AI 芯片"

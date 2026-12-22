@@ -146,4 +146,70 @@ describe('StepContent', () => {
     expect(w.get('[data-testid="review-judge-error"]').text()).toContain('未配置 reviewer 角色')
     expect(w.find('[data-testid="review-rules"]').exists()).toBe(true)
   })
+
+  it('edits article sections and saves them', async () => {
+    const project = makeProject()
+    const { w } = await setup(project)
+    const projects = useProjectsStore()
+    const saveSpy = vi.spyOn(projects, 'saveArticle').mockImplementation(async (sections) => {
+      projects.current = {
+        ...project,
+        article: {
+          ...project.article!,
+          sections: sections.map((s) => ({
+            id: s.id,
+            heading: '新标题',
+            markdown: s.markdown,
+            words: 10,
+          })),
+          markdown: sections.map((s) => s.markdown).join('\n\n'),
+          words: 10,
+        },
+      }
+      return projects.current
+    })
+
+    expect(w.find('[data-testid="article-editor"]').exists()).toBe(false)
+    await w.get('[data-testid="edit-article"]').trigger('click')
+    expect(w.find('[data-testid="article-editor"]').exists()).toBe(true)
+    expect(w.find('[data-testid="article-section"]').exists()).toBe(false)
+    const ta = w.get('[data-testid="article-textarea"]')
+    expect((ta.element as HTMLTextAreaElement).value).toContain('正文内容。')
+    await w.get('#article-intro').setValue('新的开场。')
+    await ta.setValue('## 新标题\n\n改过的内容。')
+    await w.get('[data-testid="save-article"]').trigger('click')
+    await flushPromises()
+    expect(saveSpy).toHaveBeenCalledWith([{ id: 's1', markdown: '## 新标题\n\n改过的内容。' }], '新的开场。')
+    expect(w.find('[data-testid="article-editor"]').exists()).toBe(false)
+    expect(w.find('[data-testid="article-section"]').exists()).toBe(true)
+  })
+
+  it('cancels editing without saving and warns about downstream invalidation', async () => {
+    const project = makeProject({
+      illustrations: { sections: [], degraded: false, note: '' },
+    })
+    const { w } = await setup(project)
+    await w.get('[data-testid="edit-article"]').trigger('click')
+    expect(w.find('[data-testid="article-edit-warn"]').exists()).toBe(true)
+    await w.get('[data-testid="article-textarea"]').setValue('改了一点')
+    await w.get('[data-testid="cancel-article"]').trigger('click')
+    expect(w.find('[data-testid="article-editor"]').exists()).toBe(false)
+    // 再次进入编辑，草稿应回到已保存的内容
+    await w.get('[data-testid="edit-article"]').trigger('click')
+    expect(
+      (w.get('[data-testid="article-textarea"]').element as HTMLTextAreaElement).value,
+    ).toContain('正文内容。')
+  })
+
+  it('refuses to save an empty section', async () => {
+    const { w } = await setup(makeProject())
+    const projects = useProjectsStore()
+    const saveSpy = vi.spyOn(projects, 'saveArticle')
+    await w.get('[data-testid="edit-article"]').trigger('click')
+    await w.get('[data-testid="article-textarea"]').setValue('   ')
+    await w.get('[data-testid="save-article"]').trigger('click')
+    await flushPromises()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="article-editor"]').exists()).toBe(true)
+  })
 })

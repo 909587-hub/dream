@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import AuthorPicker from './AuthorPicker.vue'
+import { defaultAuthor } from '../utils/authors'
+import { readPreferences } from '../utils/preferences'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
 
@@ -9,9 +12,9 @@ const projects = useProjectsStore()
 const router = useRouter()
 
 const topic = ref('')
+const author = ref(defaultAuthor())
 const notes = ref('')
 const words = ref(2000)
-const style = ref('专业、克制、有信息密度')
 const extra = ref('')
 const topicInput = ref<HTMLInputElement | null>(null)
 const creating = ref(false)
@@ -20,6 +23,9 @@ watch(
   () => [ui.newTopicOpen, ui.newTopicPrefill] as const,
   async ([open]) => {
     if (!open) return
+    author.value = defaultAuthor()
+    const preferences = readPreferences()
+    words.value = preferences.words
     if (ui.newTopicPrefill) {
       topic.value = ui.newTopicPrefill.topic ?? ''
       notes.value = ui.newTopicPrefill.notes ?? ''
@@ -44,7 +50,8 @@ async function create(): Promise<void> {
       notes: notes.value,
       requirements: {
         words: Number(words.value) || 2000,
-        style: style.value || '专业、克制、有信息密度',
+        author: author.value,
+        style: author.value.style || '专业、克制、有信息密度',
         extra: extra.value,
       },
     })
@@ -86,14 +93,11 @@ async function create(): Promise<void> {
         rows="3"
         placeholder="想强调的角度、必须覆盖的内容、不要写的内容…"
       ></textarea>
+      <AuthorPicker v-model="author" />
       <div class="row">
         <div>
           <label>目标字数</label>
           <input v-model.number="words" data-testid="words-input" type="number" min="500" step="100" />
-        </div>
-        <div class="grow">
-          <label>语言风格</label>
-          <input v-model="style" />
         </div>
       </div>
       <label>额外偏好（可选）</label>
@@ -101,7 +105,7 @@ async function create(): Promise<void> {
       <div class="sheet-acts">
         <button class="btn" data-testid="cancel-topic" @click="ui.closeNewTopic()">取消</button>
         <button class="btn primary" data-testid="create-project" :disabled="creating" @click="create">
-          创建并开始
+          创建并完善选题
         </button>
       </div>
     </div>

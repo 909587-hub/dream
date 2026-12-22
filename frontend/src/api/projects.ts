@@ -38,6 +38,22 @@ export function deleteProject(id: string): Promise<{ ok: boolean }> {
   return apiSend<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, 'DELETE')
 }
 
+export function saveArticle(
+  id: string,
+  sections: { id: string; markdown: string }[],
+  intro?: string,
+): Promise<{ project: Project }> {
+  return apiSend<{ project: Project }>(
+    `/projects/${encodeURIComponent(id)}/article`,
+    'PUT',
+    { article: { sections, intro } },
+  )
+}
+
+export function saveBrief(id: string, brief: Record<string, string>): Promise<{ project: Project }> {
+  return apiSend(`/projects/${encodeURIComponent(id)}/brief`, 'PUT', brief)
+}
+
 export function saveOutline(id: string, outline: Outline): Promise<{ project: Project }> {
   return apiSend<{ project: Project }>(
     `/projects/${encodeURIComponent(id)}/outline`,
@@ -57,15 +73,23 @@ export function runLayout(
   )
 }
 
+export function uploadIllustration(id: string, sectionId: string, file: File) {
+  return apiSend<{ project: Project }>(
+    `/projects/${encodeURIComponent(id)}/illustrate/${encodeURIComponent(sectionId)}/upload`,
+    'POST', file,
+  )
+}
+
 export function chooseIllustration(
   id: string,
   sectionId: string,
   candidateId: string | null,
+  locked?: boolean,
 ): Promise<{ project: Project }> {
   return apiSend<{ project: Project }>(
     `/projects/${encodeURIComponent(id)}/illustrate/${encodeURIComponent(sectionId)}/choose`,
     'PUT',
-    { candidateId },
+    { candidateId, locked },
   )
 }
 
