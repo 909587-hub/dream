@@ -81,12 +81,12 @@ async def plan_brief(
     project_id: str, body: dict[str, str], session: AsyncSession = Depends(get_session)
 ) -> dict:
     project, _ = await _load(session, project_id)
-    topic = body.get('topic', '').strip() or project.topic
-    extra = (project.requirements or {}).get('extra')
-    notes = '\n'.join(filter(None, [body.get('notes', ''), extra]))
+    topic = body.get("topic", "").strip() or project.topic
+    extra = (project.requirements or {}).get("extra")
+    notes = "\n".join(filter(None, [body.get("notes", ""), extra]))
     await session.rollback()
     try:
-        return {'brief': await preview_brief(topic, notes)}
+        return {"brief": await preview_brief(topic, notes)}
     except ValueError as exc:
         raise BadRequestError(str(exc)) from exc
 
@@ -214,14 +214,20 @@ def _check_image(data: bytearray) -> tuple[str, int, int]:
             if image.width * image.height > 25_000_000 or getattr(image, "is_animated", False):
                 raise BadRequestError("请上传不超过 2500 万像素的静态图片")
             image.load()
-            return formats[image.format], image.width, image.height
+            # formats 已限制解码器，这里再确认一次，顺便把 format 收窄成 str
+            extension = formats.get(image.format or "")
+            if extension is None:
+                raise ValueError(f"unexpected image format {image.format!r}")
+            return extension, image.width, image.height
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
         raise BadRequestError("图片无法读取，请选择有效的 JPG、PNG 或 WebP 图片") from exc
 
 
 @router.post("/projects/{project_id}/illustrate/{section_id}/upload")
 async def upload_illustration(
-    project_id: str, section_id: str, request: Request,
+    project_id: str,
+    section_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     data = bytearray()
@@ -238,20 +244,34 @@ async def upload_illustration(
     illustrations = copy.deepcopy(arts.get("illustrations") or {"degraded": False, "note": ""})
     sections = {item["sectionId"]: item for item in illustrations.get("sections", [])}
     for item in chapters:
-        sections.setdefault(item["id"], {
-            "sectionId": item["id"], "heading": item.get("heading"), "query": "",
-            "chosenId": None, "candidates": [],
-        })
+        sections.setdefault(
+            item["id"],
+            {
+                "sectionId": item["id"],
+                "heading": item.get("heading"),
+                "query": "",
+                "chosenId": None,
+                "candidates": [],
+            },
+        )
     illustrations["sections"] = [sections[item["id"]] for item in chapters]
     section = sections[section_id]
-    if section.get('locked'):
-        raise BadRequestError('请先解锁当前配图')
+    if section.get("locked"):
+        raise BadRequestError("请先解锁当前配图")
     candidate_id = f"upload-{uuid4().hex}"
     path = get_settings().data_dir / "assets" / f"{candidate_id}.{extension}"
-    section["candidates"].insert(0, {
-        "id": candidate_id, "kind": "uploaded", "imageUrl": f"/assets/{path.name}",
-        "width": width, "height": height, "bytes": len(data), "caption": "",
-    })
+    section["candidates"].insert(
+        0,
+        {
+            "id": candidate_id,
+            "kind": "uploaded",
+            "imageUrl": f"/assets/{path.name}",
+            "width": width,
+            "height": height,
+            "bytes": len(data),
+            "caption": "",
+        },
+    )
     section["chosenId"] = candidate_id
     section.pop("error", None)
     try:
@@ -279,18 +299,18 @@ async def choose_illustration(
     if sec is None:
         raise NotFoundError("章节不存在")
     if body.locked is not None:
-        if body.locked and not sec.get('chosenId'):
-            raise BadRequestError('请先选择图片')
-        sec['locked'] = body.locked
+        if body.locked and not sec.get("chosenId"):
+            raise BadRequestError("请先选择图片")
+        sec["locked"] = body.locked
         await artifact_service.save_artifact(
             session, project_id, "illustrate", illustrations, invalidate_downstream=False
         )
         await session.commit()
-        return {'project': await project_detail(session, project_id)}
-    if sec.get('locked'):
-        raise BadRequestError('请先解锁当前配图')
+        return {"project": await project_detail(session, project_id)}
+    if sec.get("locked"):
+        raise BadRequestError("请先解锁当前配图")
     sec["chosenId"] = body.candidateId or None
-    sec.pop('error', None)
+    sec.pop("error", None)
     return await _save_illustrations(session, project_id, illustrations)
 
 

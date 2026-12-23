@@ -48,6 +48,9 @@ extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 用例里用 `from tests.conftest import ...`，依赖 backend/ 在 sys.path 上。
+# 不加这一行时，只有 PYTHONPATH=. 才能跑通，CI 的 `.venv/bin/pytest -q` 会报 No module named 'tests'。
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

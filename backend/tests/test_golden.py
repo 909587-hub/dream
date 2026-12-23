@@ -1,4 +1,12 @@
-"""与旧 Node 实现的黄金基准逐字对比。"""
+"""黄金基准逐字对比。
+
+`normalize_outline` / `count_words` / `image_size` 仍是迁移前 Node 实现产出的原始基准，
+用来保证迁移没有改变行为。`layout` 的基准已在 587bf61 按产品需要重新生成（移除标题下方
+的字数行、新增目录与关注引导样式、输出回显 options、四个开关统一改为「不勾选即不显示」），
+此后它守的是「排版输出不被无意改动」，不再是与 Node 实现的一致性。
+
+改排版输出时，确认差异符合预期后用 `tests/golden/regen_layout.py` 重新生成基准。
+"""
 
 from __future__ import annotations
 

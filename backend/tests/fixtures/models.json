@@ -1,0 +1,112 @@
+{
+  "$comment": "测试专用的冻结模型配置。测试断言（provider / model / baseUrl / 温度 / token 上限）都以这份为准，不随 config/models.json 的日常调整而失效。改动这里务必同步相关用例。",
+  "providers": {
+    "ark": {
+      "label": "火山方舟",
+      "kind": "openai",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "apiKeyEnv": "ARK_API_KEY"
+    },
+    "anthropic": {
+      "label": "Anthropic / Claude",
+      "kind": "anthropic",
+      "baseUrlEnv": "ANTHROPIC_BASE_URL",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKeyEnv": "ANTHROPIC_API_KEY"
+    },
+    "openai": {
+      "label": "OpenAI 兼容端点",
+      "kind": "openai",
+      "baseUrlEnv": "OPENAI_BASE_URL",
+      "baseUrl": "https://api.openai.test/v1",
+      "apiKeyEnv": "OPENAI_API_KEY"
+    }
+  },
+  "roles": {
+    "research": {
+      "label": "资料搜集（需联网）",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "responses",
+      "tools": [
+        "web_search"
+      ],
+      "maxOutputTokens": 8000
+    },
+    "outline": {
+      "label": "大纲生成",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.6,
+      "maxOutputTokens": 8000
+    },
+    "writer": {
+      "label": "正文写作",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.75,
+      "maxOutputTokens": 16000
+    },
+    "vision": {
+      "label": "配图审核（看图判断是否贴题）",
+      "provider": "ark",
+      "model": "doubao-seed-2-1-pro-260915",
+      "api": "chat",
+      "temperature": 0.2,
+      "maxOutputTokens": 2000
+    },
+    "image": {
+      "label": "封面 / 示意图生成",
+      "provider": "ark",
+      "model": "doubao-seedream-5-0-flash-260915",
+      "api": "images",
+      "size": "2048x1152",
+      "watermark": false
+    },
+    "reviewer": {
+      "label": "正文评审（参考打分）",
+      "provider": "ark",
+      "model": "deepseek-v4-pro-ga-260813",
+      "api": "chat",
+      "temperature": 0.2,
+      "maxOutputTokens": 4000
+    }
+  },
+  "search": {
+    "chain": [
+      "ark",
+      "mock"
+    ],
+    "providers": {
+      "ark": {
+        "label": "方舟联网搜索",
+        "role": "research"
+      },
+      "mock": {
+        "label": "离线占位（插件未开通时兜底，便于跑通流程）"
+      }
+    }
+  },
+  "imagePolicy": {
+    "preferOriginal": true,
+    "fallbackToGenerated": true,
+    "candidatesPerSection": 6,
+    "minWidth": 480,
+    "trustedDomainHint": [
+      "gov.cn",
+      "xinhuanet.com",
+      "people.com.cn",
+      "cctv.com",
+      "reuters.com",
+      "apnews.com",
+      "bbc.com",
+      "nytimes.com",
+      "nvidia.com",
+      "apple.com",
+      "nature.com",
+      "science.org"
+    ]
+  }
+}

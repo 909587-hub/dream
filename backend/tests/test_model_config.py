@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,9 +12,12 @@ from app.model_config import (
 )
 from app.services.search_status import search_status
 
+REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "models.json"
+
 
 def test_committed_config_is_valid():
-    cfg = get_config()
+    """守护仓库里真实的 config/models.json——其余用例走 tests/fixtures/models.json。"""
+    cfg = load_models_config(REPO_CONFIG)
     assert set(cfg.roles) >= {"research", "outline", "writer", "vision", "image"}
     assert cfg.roles["research"].provider in cfg.providers
     assert cfg.imagePolicy.minWidth == 480

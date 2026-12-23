@@ -69,8 +69,11 @@ def test_handler_outline_emits_progress_and_uses_requirements(
 
     res = client.post(
         "/api/projects",
-        json={"topic": "选题", "notes": "聚焦决策",
-              "requirements": {"words": 3000, "style": "轻松", "extra": "多图表"}},
+        json={
+            "topic": "选题",
+            "notes": "聚焦决策",
+            "requirements": {"words": 3000, "style": "轻松", "extra": "多图表"},
+        },
     )
     pid = res.json()["project"]["id"]
     job_id = client.post(f"/api/projects/{pid}/steps/outline", json={}).json()["job_id"]
@@ -106,9 +109,10 @@ def test_handler_content_passes_outline_and_research(
 
     monkeypatch.setattr(handlers_mod.content_pipeline, "run_content", fake_run_content)
 
-    p = client.post("/api/projects", json={
-        "topic": "合并谈判", "notes": "聚焦决策", "requirements": {"extra": "写评论"}
-    }).json()["project"]
+    p = client.post(
+        "/api/projects",
+        json={"topic": "合并谈判", "notes": "聚焦决策", "requirements": {"extra": "写评论"}},
+    ).json()["project"]
 
     async def research_handler(ctx: Any) -> dict:
         return {"sources": [{"title": "s"}]}
@@ -132,7 +136,10 @@ def test_handler_content_passes_outline_and_research(
     job_id = client.post(f"/api/projects/{p['id']}/steps/content", json={}).json()["job_id"]
     wait_job(client, job_id, ("succeeded",))
     assert called["outline"]["title"] == "T"
-    assert "原始选题：合并谈判\n选题备注：聚焦决策\n写作要求：写评论" in called["outline"]["authorContext"]
+    assert (
+        "原始选题：合并谈判\n选题备注：聚焦决策\n写作要求：写评论"
+        in called["outline"]["authorContext"]
+    )
     assert called["research"] == {"sources": [{"title": "s"}]}
     detail = client.get(f"/api/projects/{p['id']}").json()["project"]
     assert detail["article"]["title"] == "T"
@@ -151,7 +158,11 @@ def test_handler_illustrate_passes_verify(
     called: dict[str, Any] = {}
 
     async def fake_run_illustrate(
-        article: Any, outline: Any = None, on_progress: Any = None, verify: bool = False, **kwargs: Any
+        article: Any,
+        outline: Any = None,
+        on_progress: Any = None,
+        verify: bool = False,
+        **kwargs: Any,
     ) -> dict:
         called.update(article=article, outline=outline, verify=verify)
         return {"sections": [], "degraded": False, "note": ""}

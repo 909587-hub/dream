@@ -1,8 +1,20 @@
 import fs from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 // 串行：每个用例都基于同一个 e2e 后端（独立临时 DATA_DIR），互不依赖但避免并发干扰
 test.describe.configure({ mode: 'serial' })
+
+/**
+ * 第 0 步「选题」：新建项目后先落在这里，必须确认创作方向才会解锁资料搜集。
+ * 「分析创作方向」在 e2e 后端是确定性假数据（fake_preview_brief）。
+ */
+async function confirmTopic(page: Page): Promise<void> {
+  await expect(page.getByTestId('step-tab-topic')).toHaveClass(/on/)
+  await page.getByRole('button', { name: '分析创作方向' }).click()
+  await expect(page.getByTestId('confirm-topic')).toBeEnabled()
+  await page.getByTestId('confirm-topic').click()
+  await expect(page.getByTestId('run-research')).toBeVisible()
+}
 
 test('new-topic modal: validates empty topic, cancel and Esc close it', async ({ page }) => {
   await page.goto('/')
@@ -90,12 +102,22 @@ test('main flow: create → research → outline → content → illustrate → 
   // ---------- 进入工作台 ----------
   await expect(page.getByTestId('workbench')).toBeVisible()
   await expect(page.getByTestId('workbench-title')).toHaveText('AI 芯片价格战背后的算力账')
-  await expect(page.getByTestId('step-tab-research')).toHaveClass(/on/)
   const projectId = new URL(page.url()).pathname.split('/').pop() ?? ''
   expect(projectId).not.toBe('')
 
-  // 未解锁的步骤点了不切换
-  await page.getByTestId('step-tab-outline').click()
+  // ---------- 第 0 步：选题 ----------
+  // 没确认选题之前，资料搜集是锁住的，点不动
+  const researchTab = page.getByTestId('step-tab-research')
+  await expect(researchTab).toHaveClass(/lock/)
+  await expect(researchTab).toHaveAttribute('aria-disabled', 'true')
+  await expect(researchTab).toHaveAttribute('title', '请先完成选题')
+  await expect(page.getByTestId('confirm-topic')).toBeVisible()
+  await confirmTopic(page)
+  await expect(page.getByTestId('step-tab-topic')).toHaveClass(/done/)
+  await expect(researchTab).toHaveClass(/on/)
+
+  // 未解锁的步骤同样点不动
+  await expect(page.getByTestId('step-tab-outline')).toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('run-research')).toBeVisible()
 
   // 排版之前导出与预览不可用
@@ -153,9 +175,11 @@ test('main flow: create → research → outline → content → illustrate → 
   await expect(page.getByTestId('workbench-title')).toHaveText(editedTitle)
 
   // ---------- 正文评审（参考） ----------
-  await expect(page.getByTestId('review-card')).toBeVisible()
+  // 评审卡片要等跑完才出现，没跑之前只有侧栏按钮
+  await expect(page.getByTestId('review-card')).toHaveCount(0)
   await expect(page.getByTestId('run-review')).toHaveText('评审打分（参考）')
   await page.getByTestId('run-review').click()
+  await expect(page.getByTestId('review-card')).toBeVisible()
   await expect(page.getByTestId('review-score')).toHaveText('4')
   await expect(page.getByTestId('run-review')).toHaveText('重新评审')
   await expect(page.getByTestId('review-model')).toHaveText('ark / e2e-reviewer')
@@ -188,19 +212,21 @@ test('main flow: create → research → outline → content → illustrate → 
         .evaluate((img: HTMLImageElement) => img.naturalWidth),
     )
     .toBeGreaterThan(0)
-  await expect(ill1.getByTestId('cand-s1-0')).toContainText('贴合 88')
+  await expect(ill1.getByTestId('cand-s1-0')).toContainText('88 分 · 推荐')
 
   // 换第二张候选
   await ill1.getByTestId('cand-s1-1').click()
   await expect(ill1.getByTestId('cand-s1-1')).toHaveClass(/on/)
   await expect(ill1.getByTestId('cand-s1-0')).not.toHaveClass(/on/)
-  await expect(ill1.getByTestId('cand-s1-1')).toContainText('贴合 76')
+  await expect(ill1.getByTestId('cand-s1-1')).toContainText('76 分 · 待确认')
 
   await page.getByTestId('next-layout').click()
   await expect(page.getByTestId('run-layout')).toBeVisible()
 
   // ---------- 第 5 步：排版 ----------
   await page.getByTestId('layout-theme').selectOption('paper')
+  // 参考资料与正文引用编号默认关闭，这里打开，顺便覆盖导出里的「## 参考资料」
+  await page.getByRole('checkbox', { name: '参考资料与正文引用编号' }).check()
   await page.getByTestId('run-layout').click()
   await expect(page.getByTestId('toast')).toHaveText('排版已更新')
 
@@ -282,7 +308,7 @@ test('main flow: create → research → outline → content → illustrate → 
 
   // ---------- 侧栏进度与刷新后持久化 ----------
   const item = page.getByTestId(`project-${projectId}`)
-  await expect(item).toContainText('6/6')
+  await expect(item).toContainText('7/7')
   await expect(item).toContainText(editedTitle)
 
   await page.reload()
@@ -311,7 +337,7 @@ test('cancel a running job, then a failing job surfaces the error', async ({ pag
   await page.getByTestId('new-topic').click()
   await page.getByTestId('topic-input').fill('取消测试 slow')
   await page.getByTestId('create-project').click()
-  await expect(page.getByTestId('run-research')).toBeVisible()
+  await confirmTopic(page)
 
   await page.getByTestId('run-research').click()
   await expect(page.getByTestId('progress-box')).toBeVisible()
@@ -325,7 +351,7 @@ test('cancel a running job, then a failing job surfaces the error', async ({ pag
   await page.getByTestId('new-topic').click()
   await page.getByTestId('topic-input').fill('失败测试 fail')
   await page.getByTestId('create-project').click()
-  await expect(page.getByTestId('run-research')).toBeVisible()
+  await confirmTopic(page)
   await page.getByTestId('run-research').click()
   await expect(page.getByTestId('toast')).toContainText('E2E 模拟失败')
   await expect(page.getByTestId('toast')).toHaveClass(/err/)
@@ -341,7 +367,7 @@ test('home lists recent projects and settings shows model/search/catalog details
   await page.goto('/')
   const recent = page.locator('.home-recent-item')
   await expect(recent).toHaveCount(2)
-  await expect(recent.first()).toContainText('/6')
+  await expect(recent.first()).toContainText('/7')
 
   await recent.first().click()
   await expect(page.getByTestId('workbench')).toBeVisible()

@@ -92,8 +92,9 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 
 **search / imagePolicy** —— 搜索链路和配图策略，见下。
 
-## 六步流水线
+## 七步流水线
 
+- **选题**：先让 `outline` 角色读原始选题与补充要求，给出体裁、主题、切入点、读者、要点等创作方向并确认；**没确认选题之前，后续步骤是锁住的**，只有确认过的方向会带进资料搜集。
 - **资料**：先预览创作方向，确认主题和问题后再搜集。预览不改动原稿，重新搜集会清除下游成果。
 - **大纲**：章节、要点、引用资料编号、配图提示、建议字数，全部可在界面上编辑、增删、调序
 - **正文**：3000 字以内整篇写作，长文分节起草。自动校审检查意图、深度、自然度、逻辑、事实、角色和字数，目标范围 ±10%，低于 90 分、严重问题或超出范围时最多修订两轮。保留较优稿，问题独立显示，不进入排版。审核只对照已有材料，不能替代人工核实。自动修订会增加模型用量。
@@ -103,7 +104,9 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 
 每一步的产物都落在 SQLite（`artifacts` 表，保留版本），刷新页面、重启服务都不丢，也可以单独重做某一步 —— 重做上游会自动清掉下游失效的产物（排版不清封面；换配图只清排版）。
 
-长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。除六步外，`review` 也可以作为任务步骤发起（正文评审），不占步骤条位置，不算进六步进度。
+长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。除七步外，`review` 也可以作为任务步骤发起（正文评审），不占步骤条位置，不算进七步进度。
+
+每一步都是一个带版本的 **Skill**（`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover` / `review`）：界面上「查看详情」会展示本次真正会提交给模型的输入、提示词、角色与模型、参数和输出契约（`POST /api/projects/{id}/skills/{skill}/preview`，纯拼装、不调模型），以及最近几次实际提交的快照（`GET /api/projects/{id}/skill-runs`，存 `skill_runs` 表）。
 
 ## 选题推荐、正文评审与模型管理
 
@@ -170,9 +173,10 @@ backend/
     models.py               ORM：Project, Artifact, Job, JobEvent, Asset, Usage
     schemas.py              Pydantic 请求模型
     logging_setup.py        JSON 结构化日志 + 请求 ID
-    api/                    routers：health, projects, jobs, pipeline, usage
-    services/               业务编排：projects / jobs / artifacts / importer / usage / rate_limit
-    pipeline/               六步流水线 research / outline / content / illustrate / layout / cover + handlers
+    api/                    routers：health, projects, jobs, pipeline, usage, models, topics, skills
+    services/               业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status / models_admin / skill_runs
+    pipeline/               七步流水线 research / outline / content / illustrate / layout / cover + review / topics + handlers
+    skills/                 每步一个 Skill：MANIFEST + 提交预览（复用 pipeline 的提示词，不调模型）
     providers/              llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
     workers/                asyncio 任务 runner、handler 注册表
   migrations/               Alembic
@@ -185,14 +189,14 @@ frontend/
     composables/            useStepJob
     router/                 Vue Router：/、/projects/:id、/settings
     views/                  HomeView、WorkbenchView、SettingsView
-    components/             AppSidebar、NewTopicModal、六个 Step* 面板、OutlineSectionEditor 等
+    components/             AppSidebar、NewTopicModal、七个 Step* 面板、OutlineSectionEditor、ModelAdminPanel、SkillPanel 等
     utils/                  steps、markdown
     styles/main.css
   e2e/                      Playwright 用例与 E2E 后端启动脚本
   playwright.config.ts
 data/                       运行时数据：app.db + assets/（gitignore）
 docs/architecture.md        技术框架与阶段说明
-docs/topic-selection-plan.md 选题系统开发方案（下一步实施）
+docs/topic-selection-plan.md 选题系统开发方案（选题推荐已按 baseline 实现，见 `pipeline/topics.py`）
 Dockerfile                  多阶段镜像：Node 构建前端 → Python 运行后端
 docker-compose.yml          单容器编排（127.0.0.1:8001，挂载 data/ 与 config/models.json）
 .github/workflows/ci.yml    后端 / 前端 / 镜像构建三组 CI 任务

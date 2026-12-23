@@ -93,14 +93,14 @@ def model_call(
     output_fields: list[dict[str, str]] | None = None,
     size: str | None = None,
 ) -> dict[str, Any]:
-    role = role_fields(role)
+    fields = role_fields(role)
     if size is not None:
-        role["size"] = size
+        fields["size"] = size
     return {
         "key": key,
         "label": label,
         "kind": kind,
-        **role,
+        **fields,
         "system": system,
         "prompt": prompt,
         "outputFormat": output_format,

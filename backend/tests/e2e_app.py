@@ -1,7 +1,8 @@
 """Playwright E2E 专用的后端入口：真实 FastAPI + 真实数据库/任务/SSE/排版/导出，
 只把六步流水线里的「会调外部模型和搜索」的函数替换成确定性的假数据。
 
-启动方式见 frontend/e2e/server.sh（独立 DATA_DIR、独立端口 8011、不碰 data/ 与任何密钥）。
+启动方式见 frontend/e2e/server.sh（独立 DATA_DIR、独立端口 8011、读 tests/fixtures/models.json
+而不是仓库的 config/models.json，真实密钥在启动时会被替换成假值）。
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ from typing import Any
 
 # 必须在导入 app.* 之前设置：settings 在导入时读取环境变量
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="dream-e2e-"))
-os.environ.setdefault("ARK_API_KEY", "e2e-dummy-key")
+os.environ.setdefault("CONFIG_PATH", str(Path(__file__).parent / "fixtures" / "models.json"))
 
+from app.api import pipeline as pipeline_api  # noqa: E402
 from app.errors import NotFoundError  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.pipeline import content as content_pipeline  # noqa: E402
@@ -29,6 +31,15 @@ from app.pipeline import topics as topics_pipeline  # noqa: E402
 from app.pipeline.common import noop, report  # noqa: E402
 from app.services.models_admin import ModelAdmin  # noqa: E402
 from app.settings import get_settings  # noqa: E402
+
+# 导入 app.settings 时仓库根目录的 .env 已被读进 os.environ。E2E 不调用真实模型，
+# 也就不该持有真实凭据：base url 的覆盖直接去掉（让测试配置里的 baseUrl 生效），
+# Key 一律换成假值（部分界面要求角色「已就绪」，所以是替换而不是删除）。
+for _key in [k for k in os.environ if k.endswith("_BASE_URL")]:
+    del os.environ[_key]
+for _key in [k for k in os.environ if k.endswith("_API_KEY")]:
+    os.environ[_key] = "e2e-dummy-key"
+os.environ["ARK_API_KEY"] = "e2e-dummy-key"
 
 
 def _write_assets() -> None:
@@ -58,7 +69,28 @@ _write_assets()
 # ---------- 第 1 步：资料 ----------
 
 
-async def fake_research(topic: str, notes: str = "", on_progress: Any = noop) -> dict[str, Any]:
+async def fake_preview_brief(topic: str, notes: str) -> dict[str, str]:
+    """「分析创作方向」也要调模型，E2E 里给一份确定性的创作方向。"""
+    await asyncio.sleep(0.1)
+    return {
+        "genre": "公众号文章",
+        "theme": f"{topic}：价格战背后的算力成本账",
+        "hook": "从最近一轮推理算力降价说起",
+        "question": "这一轮降价，降掉的到底是哪部分成本",
+        "thesis": "价格战比的是每 token 的综合成本，不是芯片单价",
+        "audience": "泛科技读者",
+        "avoid": "堆砌参数对比",
+        "takeaway": notes or "看懂算力成本由哪几块构成",
+    }
+
+
+async def fake_research(
+    topic: str,
+    notes: str = "",
+    on_progress: Any = noop,
+    *,
+    confirmed: dict[str, str] | None = None,
+) -> dict[str, Any]:
     del notes
     if "fail" in topic:
         await report(on_progress, {"stage": "angles", "message": "正在拆解检索角度…"})
@@ -123,6 +155,7 @@ async def fake_research(topic: str, notes: str = "", on_progress: Any = noop) ->
         "gaps": ["缺少头部厂商的毛利率数据"],
     }
     return {
+        "brief": confirmed or await fake_preview_brief(topic, ""),
         "topic": topic,
         "angles": ["成本结构", "竞争格局"],
         "sources": sources,
@@ -227,8 +260,12 @@ async def fake_illustrate(
     outline: dict[str, Any] | None = None,
     on_progress: Any = noop,
     verify: bool = False,
+    *,
+    sources: list[Any] | None = None,
+    previous: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    del outline
+    del outline, sources, previous, options
     sections = article.get("sections") or []
     results: list[dict[str, Any]] = []
     for i, sec in enumerate(sections):
@@ -517,6 +554,9 @@ def _isolated_model_admin() -> ModelAdmin:
 
 
 research_pipeline.run_research = fake_research
+research_pipeline.preview_brief = fake_preview_brief
+# api/pipeline.py 用 from ... import 绑定了名字，替换模块属性盖不住，这里也要改
+pipeline_api.preview_brief = fake_preview_brief
 outline_pipeline.run_outline = fake_outline
 content_pipeline.run_content = fake_content
 illustrate_pipeline.run_illustrate = fake_illustrate

@@ -81,7 +81,7 @@ def build_outline_prompt(
     if brief:
         material_block = "\n".join(
             f"[{index}] {source.get('title')} — {str(source.get('snippet') or '')[:160]}"
-            for index, source in enumerate(research.get("sources") or [])
+            for index, source in enumerate((research or {}).get("sources") or [])
             if not source.get("placeholder")
         )
     else:

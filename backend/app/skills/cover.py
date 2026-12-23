@@ -57,7 +57,9 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     illustrations = (
         arts.get("illustrations") if isinstance(arts.get("illustrations"), dict) else None
     )
-    raw = params.get("options") if isinstance(params.get("options"), dict) else params
+    raw = params.get("options")
+    if not isinstance(raw, dict):
+        raw = params
     settings = cover_settings(raw)
     materials = pick_materials(illustrations) if settings["useMaterials"] else []
     count = settings["count"]

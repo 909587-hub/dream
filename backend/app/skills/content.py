@@ -160,7 +160,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     else:
         long_outline = {
             **base_outline,
-            "authorContext": context + f"\n创作方向：{research.get('brief') or ''}",
+            "authorContext": context + f"\n创作方向：{(research or {}).get('brief') or ''}",
         }
         sections_spec = outline.get("sections") or []
         first_prompt = build_section_prompt(long_outline, research or {}, 0, [])

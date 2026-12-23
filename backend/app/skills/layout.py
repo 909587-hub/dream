@@ -30,7 +30,9 @@ MANIFEST: dict[str, Any] = {
 
 
 def _options(params: dict[str, Any]) -> dict[str, Any]:
-    raw = params.get("options") if isinstance(params.get("options"), dict) else params
+    raw = params.get("options")
+    if not isinstance(raw, dict):
+        raw = params
     return {
         "theme": raw.get("theme") or "clean",
         "insertAt": raw.get("insertAt") or "after-first-paragraph",

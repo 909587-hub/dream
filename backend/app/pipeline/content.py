@@ -199,7 +199,7 @@ async def run_content(outline: dict, research: dict | None = None, on_progress: 
             outline.get("authorContext", "") + f"\n创作方向：{research.get('brief') or ''}"
         )
         article = await _draft_sections(outline, research, on_progress)
-    best = None
+    best: tuple[tuple[Any, ...], dict[str, Any]] | None = None
     for turn in range(3):
         await report(on_progress, {"stage": "check", "message": "正在检查主线、论据、衔接与字数…"})
         check = await _check(article, prompt, valid, target)
@@ -232,7 +232,8 @@ async def run_content(outline: dict, research: dict | None = None, on_progress: 
         except Exception:
             best[1]["editorial"]["issues"].append("修订未完成，已保留此前稿件。")
             break
-    return best[1]
+    # 循环至少跑一轮，best 必定已赋值；article 兜底只是让类型收敛
+    return best[1] if best is not None else article
 
 
 def build_section_prompt(

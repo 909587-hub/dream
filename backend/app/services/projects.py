@@ -137,7 +137,7 @@ async def list_projects(session: AsyncSession) -> list[dict[str, Any]]:
                 "topic": p.topic,
                 "title": title,
                 "step": _step_count(fields),
-                "topicConfirmed": bool(fields.get('research') or p.requirements.get('brief')),
+                "topicConfirmed": bool(fields.get("research") or p.requirements.get("brief")),
                 "words": (article.get("words") or 0) if isinstance(article, dict) else 0,
                 "hasCover": bool(isinstance(cover, dict) and cover.get("chosenId")),
                 "updatedAt": iso(p.updated_at),
