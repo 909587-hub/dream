@@ -175,6 +175,7 @@ def create_app(
     app.state.poll_interval = poll_interval
     app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute)
     app.state.model_admin = ModelAdmin(settings.config_path, settings.env_path)
+    app.state.topic_profile_path = settings.data_dir / "topic_profile.json"
     _register_request_context(app)
     _register_error_handlers(app)
 

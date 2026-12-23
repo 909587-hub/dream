@@ -102,7 +102,8 @@ dream/
   - `PUT /api/projects/{id}/cover/choose`
   - `POST /api/projects/{id}/brief/preview`（选题步骤“分析创作方向”，调 `outline` 角色拆敏感题目，不改动原稿）、`PUT /api/projects/{id}/brief`（保存确认后的创作方向，供资料步骤使用，需先有 research 产物）
 - 选题（第 0 步）：确认创作方向后写入 `projects.requirements`（`topic` / `notes` / `requirements.brief`）；未确认之前前续步骤在前端锁定，且只有确认过的方向会传给资料步骤
-- 选题推荐：`POST /api/topics/suggest`（`{ "industry": "..." }`）→ 并发检索、去重、归纳出选题建议与来源；与步骤任务共用按 IP 限流
+- 选题推荐：`POST /api/topics/suggest`（`{ "industry": "...", "includeHot"?: bool, "limit"?: int }`）→ 并发检索 + 可选热榜（`pipeline/hotlists.py`）→ `outline` 角色归纳选题卡片 → 后端评分/黑名单/去重/历史降权/配比（`pipeline/topic_scoring.py`），返回 `profileApplied` / `hotClusters` / `stats`；与步骤任务共用按 IP 限流
+- 选题偏好：`GET/PUT /api/topics/profile`（`services/topic_profile.py`），保存在 `data/topic_profile.json`，默认配置 `config/hot_sources.json`；新项目的 `requirements.topicMeta`（关键词/类型/框架/评分）用于近 30 天历史去重
 - 模型管理：`GET /api/models`（角色/供应商脱敏视图）、`PUT /api/models/roles/{name}`（切供应商/模型）、`PUT /api/models/providers/{name}`（新增/修改供应商，`apiKey` 写 `.env`）、`DELETE /api/models/providers/{name}`（被角色占用时 400）、`POST /api/models/providers/{name}/test`（拉模型列表测连通性，不生成内容）
 - 技能：`GET /api/skills`（列出每个步骤对应的 Skill 及其版本）、`POST /api/projects/{id}/skills/{skill}/preview`（纯拼装本次会提交给模型的输入/提示词/角色与模型/参数/输出契约，不调模型）、`GET /api/projects/{id}/skill-runs?skill=&limit=`（最近几次实际提交的快照）
 - 导出与预览：`GET /api/projects/{id}/export.html`、`export.md`、`preview`

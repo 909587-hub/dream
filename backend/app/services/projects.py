@@ -31,18 +31,47 @@ def new_project_id() -> str:
     return f"p{_b36(int(time.time() * 1000))}{_b36(random.randrange(0, 1296)).rjust(2, '0')}"  # noqa: S311
 
 
+def _normalize_topic_meta(raw: Any) -> dict[str, Any] | None:
+    """选题元信息（来自「用这个选题」）：只保留合法字段，非法输入返回 None。"""
+    if not isinstance(raw, dict):
+        return None
+    keywords_raw = raw.get("keywords")
+    keywords = [
+        str(k).strip()[:50]
+        for k in (keywords_raw if isinstance(keywords_raw, list) else [])
+        if str(k).strip()
+    ][:10]
+    meta: dict[str, Any] = {"keywords": keywords}
+    ttype = str(raw.get("type") or "").strip()
+    if ttype in ("hot", "evergreen", "highfreq"):
+        meta["type"] = ttype
+    framework = str(raw.get("framework") or "").strip()
+    if framework in ("痛点型", "故事型", "清单型", "对比型", "热点解读型"):
+        meta["framework"] = framework
+    score_value: Any = raw.get("score")
+    try:
+        score = float(score_value)
+    except (TypeError, ValueError):
+        score = None
+    if score is not None and score == score and -1e9 < score < 1e9:
+        meta["score"] = max(0.0, min(10.0, round(score, 1)))
+    return meta
+
+
 def normalize_requirements(req: dict[str, Any] | None) -> dict[str, Any]:
     req = req or {}
     try:
         words = int(req.get("words") or 0) or 2000
     except (TypeError, ValueError):
         words = 2000
+    topic_meta = _normalize_topic_meta(req.get("topicMeta"))
     return {
         "words": words,
         "style": str(req.get("style") or DEFAULT_STYLE),
         "extra": str(req.get("extra") or ""),
         **({"author": req["author"]} if req.get("author") else {}),
         **({"brief": req["brief"]} if (req.get("brief") or {}).get("theme", "").strip() else {}),
+        **({"topicMeta": topic_meta} if topic_meta is not None else {}),
     }
 
 

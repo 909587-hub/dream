@@ -87,8 +87,11 @@ def db_url(tmp_path: Path) -> str:
 
 
 @pytest.fixture
-def app(db_url: str):
-    return create_app(db_url=db_url, retry_base_delay=0.01, poll_interval=0.02)
+def app(db_url: str, tmp_path: Path):
+    application = create_app(db_url=db_url, retry_base_delay=0.01, poll_interval=0.02)
+    # 选题偏好写到临时目录，不读也不写仓库/本机的 data/topic_profile.json
+    application.state.topic_profile_path = tmp_path / "topic_profile.json"
+    return application
 
 
 @pytest.fixture

@@ -458,10 +458,16 @@ async def fake_review(
 # ---------- 首页选题推荐 ----------
 
 
-async def fake_topic_suggest(industry: str) -> dict[str, Any]:
+async def fake_topic_suggest(industry: str, **kwargs: Any) -> dict[str, Any]:
     ind = str(industry or "").strip()
     if not ind:
         raise ValueError("请先选择或输入一个行业")
+    profile = kwargs.get("profile")
+    profile_applied = {
+        "directions": list(getattr(profile, "directions", []) or []),
+        "target_reader": str(getattr(profile, "target_reader", "") or ""),
+        "content_style": str(getattr(profile, "content_style", "热点") or "热点"),
+    }
     sources = [
         {
             "title": f"{ind}行业最新动态一",
@@ -493,30 +499,96 @@ async def fake_topic_suggest(industry: str) -> dict[str, Any]:
     await asyncio.sleep(0.1)
     return {
         "industry": ind,
+        "profileApplied": profile_applied,
         "topics": [
             {
+                "id": "t1",
+                "type": "hot",
                 "title": f"{ind}：近期值得关注的三个变化",
+                "titleCandidates": [
+                    f"{ind}：近期值得关注的三个变化",
+                    f"{ind}正在发生的三个变化",
+                ],
                 "angle": "趋势梳理",
+                "angles": ["趋势梳理", "谁在受益", "下一步看什么"],
                 "reason": "E2E 假数据：多条检索结果指向同一趋势",
                 "keywords": [ind, "趋势"],
                 "sourceIndexes": [0, 1],
+                "hotIndexes": [],
+                "scores": {
+                    "heat": 7.0,
+                    "relevance": 8.0,
+                    "angleValue": 8.0,
+                    "styleBonus": 2.0,
+                    "total": 7.7,
+                },
+                "scoreReasons": {"heat": "", "relevance": "", "angleValue": ""},
+                "clickPotential": "高",
+                "framework": "热点解读型",
+                "workload": "中",
+                "outlinePreview": [],
+                "historyNote": "",
             },
             {
+                "id": "t2",
+                "type": "evergreen",
                 "title": f"{ind}背后的成本账",
+                "titleCandidates": [],
                 "angle": "成本结构",
+                "angles": ["成本结构"],
                 "reason": "E2E 假数据：读者关心谁在买单",
                 "keywords": ["成本"],
                 "sourceIndexes": [1],
+                "hotIndexes": [],
+                "scores": {
+                    "heat": 5.0,
+                    "relevance": 8.0,
+                    "angleValue": 7.0,
+                    "styleBonus": 0.0,
+                    "total": 6.8,
+                },
+                "scoreReasons": {"heat": "", "relevance": "", "angleValue": ""},
+                "clickPotential": "中",
+                "framework": "清单型",
+                "workload": "低",
+                "outlinePreview": [],
+                "historyNote": "",
             },
             {
+                "id": "t3",
+                "type": "highfreq",
                 "title": f"{ind}下一阶段的竞争焦点",
+                "titleCandidates": [],
                 "angle": "竞争格局",
+                "angles": ["竞争格局"],
                 "reason": "E2E 假数据：两家头部厂商同期动作",
                 "keywords": [],
                 "sourceIndexes": [2],
+                "hotIndexes": [],
+                "scores": {
+                    "heat": 6.0,
+                    "relevance": 7.0,
+                    "angleValue": 7.0,
+                    "styleBonus": 0.0,
+                    "total": 6.7,
+                },
+                "scoreReasons": {"heat": "", "relevance": "", "angleValue": ""},
+                "clickPotential": "中",
+                "framework": "对比型",
+                "workload": "中",
+                "outlinePreview": [],
+                "historyNote": "",
             },
         ],
         "sources": sources,
+        "hotClusters": [],
+        "stats": {
+            "candidates": 3,
+            "kept": 3,
+            "filteredBlacklist": 0,
+            "filteredDuplicate": 0,
+            "hotClusters": 0,
+        },
         "degraded": False,
         "note": "",
         "generatedAt": "2026-12-21T00:00:00.000Z",
@@ -567,3 +639,7 @@ ModelAdmin.test_provider = fake_test_provider  # type: ignore[method-assign]
 
 app = create_app(retry_base_delay=0.05, poll_interval=0.05)
 app.state.model_admin = _isolated_model_admin()
+# 选题偏好写到临时文件，不读写仓库 data/topic_profile.json
+app.state.topic_profile_path = (
+    Path(tempfile.mkdtemp(prefix="dream-e2e-profile-")) / "topic_profile.json"
+)

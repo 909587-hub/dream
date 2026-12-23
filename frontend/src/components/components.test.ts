@@ -150,7 +150,14 @@ describe('NewTopicModal', () => {
     push.mockReset()
   })
 
-  async function setup(open = true, prefill?: { topic?: string; notes?: string }) {
+  async function setup(
+    open = true,
+    prefill?: {
+      topic?: string
+      notes?: string
+      topicMeta?: { keywords?: string[]; type?: string; framework?: string; score?: number }
+    },
+  ) {
     vi.doMock('vue-router', () => ({ useRouter: () => ({ push }) }))
     createProject = vi.fn(async (payload: unknown) => ({
       project: { ...makeProject(), id: 'new-1', topic: (payload as { topic: string }).topic },
@@ -195,7 +202,7 @@ describe('NewTopicModal', () => {
     expect(ui.toast?.isErr).toBe(true)
   })
 
-  it('prefills topic and notes when opened from a suggested topic', async () => {
+  it('prefills topic, notes and topicMeta when opened from a suggested topic', async () => {
     const notes = ['切入角度：成本结构', '选题理由：重要', '参考来源：\n- 新闻 https://a.test/1'].join(
       '\n',
     )
@@ -206,6 +213,29 @@ describe('NewTopicModal', () => {
     expect((w.get('[data-testid="notes-input"]').element as HTMLTextAreaElement).value).toBe(
       notes,
     )
+  })
+
+  it('writes topicMeta into requirements and clears it for the next plain topic', async () => {
+    const topicMeta = { keywords: ['算力', '推理成本'], type: 'hot', framework: '对比型', score: 8.3 }
+    const { w, ui } = await setup(true, { topic: '推荐选题', notes: '', topicMeta })
+    await w.get('[data-testid="create-project"]').trigger('click')
+    await vi.waitFor(() => expect(push).toHaveBeenCalled())
+    expect(createProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requirements: expect.objectContaining({ topicMeta }),
+      }),
+    )
+
+    // 普通新建不再带上上一次的 topicMeta
+    createProject.mockClear()
+    push.mockClear()
+    ui.openNewTopic()
+    await w.vm.$nextTick()
+    await w.get('[data-testid="topic-input"]').setValue('普通选题')
+    await w.get('[data-testid="create-project"]').trigger('click')
+    await vi.waitFor(() => expect(push).toHaveBeenCalled())
+    const payload = createProject.mock.calls[0]![0] as { requirements: Record<string, unknown> }
+    expect(payload.requirements.topicMeta).toBeUndefined()
   })
 
   it('creates a project with requirements and opens the workbench', async () => {

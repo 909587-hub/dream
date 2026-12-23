@@ -184,6 +184,12 @@ export interface Requirements {
   words: number
   style: string
   extra: string
+  topicMeta?: {
+    keywords?: string[]
+    type?: string
+    framework?: string
+    score?: number
+  }
 }
 
 export interface ReviewRuleItem {

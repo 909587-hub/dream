@@ -25,6 +25,7 @@ class RequirementsIn(BaseModel):
     words: int = Field(default=2000, ge=100, le=100_000)
     style: str = DEFAULT_STYLE
     extra: str = ""
+    topicMeta: dict[str, Any] | None = None
 
 
 class ProjectCreate(BaseModel):

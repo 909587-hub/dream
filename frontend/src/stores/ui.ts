@@ -6,9 +6,17 @@ export interface ToastState {
   isErr: boolean
 }
 
+export interface TopicMeta {
+  keywords?: string[]
+  type?: string
+  framework?: string
+  score?: number
+}
+
 export interface TopicPrefill {
   topic?: string
   notes?: string
+  topicMeta?: TopicMeta
 }
 
 export const useUiStore = defineStore('ui', () => {

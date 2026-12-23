@@ -3,13 +3,28 @@ import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as topicsApi from '../api/topics'
-import type { TopicSuggestResult } from '../api/topics'
+import type { SuggestedTopic, TopicProfile, TopicSuggestResult } from '../api/topics'
 import { useUiStore } from '../stores/ui'
 import HomeView from './HomeView.vue'
 
 vi.mock('../api/topics', () => ({
   suggestTopics: vi.fn(),
+  getTopicProfile: vi.fn(),
+  saveTopicProfile: vi.fn(),
 }))
+
+function makeProfile(overrides: Partial<TopicProfile> = {}): TopicProfile {
+  return {
+    directions: [],
+    target_reader: '',
+    content_style: '热点',
+    blacklist: [],
+    evergreen_topics: [],
+    default_include_hot: false,
+    max_topics: 10,
+    ...overrides,
+  }
+}
 
 function makeResult(overrides: Partial<TopicSuggestResult> = {}): TopicSuggestResult {
   return {
@@ -58,6 +73,23 @@ function makeResult(overrides: Partial<TopicSuggestResult> = {}): TopicSuggestRe
         index: 2,
       },
     ],
+    hotClusters: [
+      {
+        title: '算力降价热议',
+        members: [{ title: '算力降价热议', source: '微博', rank: 1, hot: 100, url: 'https://weibo.test/1' }],
+        sourceCount: 2,
+        bestRank: 1,
+        heat: 9.0,
+        url: 'https://weibo.test/1',
+      },
+    ],
+    stats: {
+      candidates: 3,
+      kept: 2,
+      filteredBlacklist: 1,
+      filteredDuplicate: 2,
+      hotClusters: 1,
+    },
     degraded: false,
     note: '',
     generatedAt: '2026-12-21T00:00:00.000Z',
@@ -72,12 +104,14 @@ async function setup() {
   const w = mount(HomeView, {
     global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub } },
   })
+  await flushPromises()
   return { w, ui }
 }
 
 describe('HomeView topic suggestions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(topicsApi.getTopicProfile).mockResolvedValue({ profile: makeProfile() })
   })
 
   it('requires an industry before searching', async () => {
@@ -95,9 +129,11 @@ describe('HomeView topic suggestions', () => {
     await w.get('[data-testid="suggest-topics"]').trigger('click')
     await flushPromises()
 
-    expect(topicsApi.suggestTopics).toHaveBeenCalledWith('人工智能')
+    expect(topicsApi.suggestTopics).toHaveBeenCalledWith('人工智能', { includeHot: false })
     expect(w.get('[data-testid="topic-list"]').text()).toContain('人工智能 · 最新选题推荐')
-    expect(w.get('[data-testid="topic-list"]').text()).toContain('基于 3 条实时检索资料')
+    expect(w.get('[data-testid="topic-stats"]').text()).toBe(
+      '检索资料 3 条 · 热榜话题 1 个 · 淘汰 3 条',
+    )
     const items = w.findAll('[data-testid="topic-item"]')
     expect(items).toHaveLength(2)
 
@@ -139,6 +175,82 @@ describe('HomeView topic suggestions', () => {
         '- 热议：推理成本还能降多少 https://c.test/post/3',
       ].join('\n'),
     )
+    expect(ui.newTopicPrefill?.topicMeta).toEqual({
+      keywords: ['算力', '推理成本'],
+      type: 'hot',
+      framework: '',
+      score: undefined,
+    })
+  })
+
+  it('shows profile summary and sends includeHot when the checkbox is checked', async () => {
+    vi.mocked(topicsApi.getTopicProfile).mockResolvedValue({
+      profile: makeProfile({
+        directions: ['AI', '职场'],
+        target_reader: '职场人',
+        content_style: '干货',
+        default_include_hot: true,
+      }),
+    })
+    vi.mocked(topicsApi.suggestTopics).mockResolvedValue(makeResult())
+    const { w } = await setup()
+    expect(w.get('[data-testid="profile-summary"]').text()).toBe('AI / 职场 · 职场人 · 干货')
+    const checkbox = w.get('[data-testid="include-hot"]').element as HTMLInputElement
+    expect(checkbox.checked).toBe(true)
+    await w.get('[data-testid="industry-input"]').setValue('人工智能')
+    await w.get('[data-testid="suggest-topics"]').trigger('click')
+    await flushPromises()
+    expect(topicsApi.suggestTopics).toHaveBeenCalledWith('人工智能', { includeHot: true })
+  })
+
+  it('renders rich topic cards with type, score, breakdown, meta, history and hot links', async () => {
+    const rich: SuggestedTopic = {
+      id: 't1',
+      type: 'hot',
+      title: '结合热榜的选题',
+      titleCandidates: ['候选标题一', '候选标题二'],
+      angle: '主角度',
+      angles: ['主角度', '备选角度'],
+      reason: '理由',
+      keywords: ['算力'],
+      sourceIndexes: [0],
+      hotIndexes: [0],
+      scores: { heat: 9, relevance: 9, angleValue: 8, styleBonus: 2, total: 9.3 },
+      scoreReasons: { heat: '热榜', relevance: '', angleValue: '' },
+      clickPotential: '高',
+      framework: '热点解读型',
+      workload: '低',
+      outlinePreview: ['一、背景'],
+      historyNote: '近 7 天已写过类似话题',
+    }
+    vi.mocked(topicsApi.suggestTopics).mockResolvedValue(makeResult({ topics: [rich] }))
+    const { w } = await setup()
+    await w.get('[data-testid="industry-input"]').setValue('人工智能')
+    await w.get('[data-testid="suggest-topics"]').trigger('click')
+    await flushPromises()
+
+    const item = w.get('[data-testid="topic-item"]')
+    expect(item.get('.rec-type').text()).toBe('🔥 热点')
+    expect(item.text()).toContain('结合热榜的选题')
+    expect(item.get('[data-testid="topic-score"]').text()).toBe('9.3 分')
+    expect(item.get('[data-testid="topic-angles"]').text()).toContain('备选角度')
+    expect(item.get('[data-testid="topic-titles"]').text()).toContain('候选标题二')
+    const breakdown = item.get('[data-testid="topic-breakdown"]').text()
+    expect(breakdown).toContain('热度 9')
+    expect(breakdown).toContain('相关度 9')
+    expect(breakdown).toContain('切入价值 8')
+    expect(breakdown).toContain('风格加成 +2')
+    const meta = item.get('[data-testid="topic-meta"]').text()
+    expect(meta).toContain('推荐框架：热点解读型')
+    expect(meta).toContain('点击潜力：高')
+    expect(meta).toContain('工作量：低')
+    expect(item.get('[data-testid="topic-history"]').text()).toBe('近 7 天已写过类似话题')
+    const hot = item.findAll('.rec-src a')
+    expect(hot.map((a) => a.attributes('href'))).toEqual([
+      'https://a.test/news/1',
+      'https://weibo.test/1',
+    ])
+    expect(item.text()).toContain('微博 · 热度 9.0')
   })
 
   it('shows the degraded note and empty state when no topics are returned', async () => {

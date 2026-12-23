@@ -55,7 +55,9 @@ test('home topic recommendation: suggests topics and prefills the new-topic moda
   await page.getByTestId('suggest-topics').click()
   await expect(page.getByTestId('topic-list')).toBeVisible()
   await expect(page.getByTestId('topic-list')).toContainText('人工智能 · 最新选题推荐')
-  await expect(page.getByTestId('topic-list')).toContainText('基于 3 条实时检索资料')
+  await expect(page.getByTestId('topic-stats')).toHaveText(
+    '检索资料 3 条 · 热榜话题 0 个 · 淘汰 0 条',
+  )
   await expect(page.getByTestId('topic-item')).toHaveCount(3)
 
   const first = page.getByTestId('topic-item').first()
@@ -63,6 +65,9 @@ test('home topic recommendation: suggests topics and prefills the new-topic moda
   await expect(first).toContainText('切入角度：趋势梳理')
   await expect(first).toContainText('E2E 假数据：多条检索结果指向同一趋势')
   await expect(first.locator('.tag')).toHaveCount(2)
+  await expect(first.getByTestId('topic-score')).toHaveText('7.7 分')
+  await expect(first.getByTestId('topic-breakdown')).toContainText('风格加成 +2')
+  await expect(first.getByTestId('topic-meta')).toContainText('推荐框架：热点解读型')
   await expect(first.locator('.rec-src')).toHaveCount(2)
   await expect(first.locator('.rec-src .cat').first()).toHaveText('权威新闻')
   await expect(first.locator('.rec-src a').first()).toHaveAttribute(

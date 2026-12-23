@@ -1,0 +1,48 @@
+{
+  "sources": [
+    {
+      "name": "微博",
+      "kind": "json",
+      "url": "https://weibo.com/ajax/side/hotSearch",
+      "headers": { "Referer": "https://weibo.com/" },
+      "path": "data.realtime",
+      "title_field": "note",
+      "hot_field": "num",
+      "url_template": "https://s.weibo.com/weibo?q=%23{title}%23",
+      "limit": 30,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "name": "百度",
+      "kind": "json",
+      "url": "https://top.baidu.com/api/board?platform=wise&tab=realtime",
+      "headers": { "Referer": "https://top.baidu.com/" },
+      "path": "data.cards.0.content",
+      "title_field": "word",
+      "hot_field": "hotScore",
+      "url_template": "https://www.baidu.com/s?wd={title}",
+      "limit": 30,
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "name": "今日头条",
+      "kind": "json",
+      "url": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+      "headers": { "Referer": "https://www.toutiao.com/" },
+      "path": "data",
+      "title_field": "Title",
+      "hot_field": "HotValue",
+      "url_field": "Url",
+      "url_template": "https://www.toutiao.com/search/?keyword={title}",
+      "limit": 30,
+      "weight": 1.0,
+      "enabled": true
+    }
+  ],
+  "keywords_include": [],
+  "keywords_exclude": [],
+  "max_per_source": 3,
+  "min_score": 3
+}

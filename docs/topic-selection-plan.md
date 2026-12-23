@@ -493,7 +493,7 @@ class TopicSuggestRequest(BaseModel):
 
 ## 8. 实施阶段与验收
 
-### M1：后端评分与偏好（P0）
+### M1：后端评分与偏好（P0）✅ 已完成
 
 - 新增 `topic_profile.py`、`topic_scoring.py`；
 - 扩展 `topics.py` 提示词和返回结构；
@@ -508,7 +508,7 @@ class TopicSuggestRequest(BaseModel):
 - 黑名单和历史降权生效；
 - 模型返回总分与后端计算结果不一致时，以数值更接近后端重算结果为准（后端重算）。
 
-### M2：首页选题卡片与偏好弹窗（P0）
+### M2：首页选题卡片与偏好弹窗（P0）✅ 已完成
 
 - 新增 `TopicProfileModal.vue`；
 - 改造 `HomeView.vue` 和 `api/topics.ts`；
@@ -521,7 +521,7 @@ class TopicSuggestRequest(BaseModel):
 - 用户能配置领域、读者、黑名单、风格；
 - 点击「用这个选题」后项目保存元信息。
 
-### M3：全网热榜接入（P1）
+### M3：全网热榜接入（P1）✅ 已完成
 
 - 新增 `hotlists.py`；
 - 支持微博 / 百度 / 头条，可扩展配置；
@@ -535,7 +535,7 @@ class TopicSuggestRequest(BaseModel):
 - 单个榜单失败不影响推荐；
 - 关闭时行为与之前一致。
 
-### M4：高频需求与复盘（P2）
+### M4：高频需求与复盘（P2）⬜ 未开始
 
 - 接入「近一周同领域公众号文章」作为高频需求信号；
 - 统计历史项目的框架 / 标题风格表现；

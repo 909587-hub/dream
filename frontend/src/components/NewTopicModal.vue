@@ -6,6 +6,7 @@ import { defaultAuthor } from '../utils/authors'
 import { readPreferences } from '../utils/preferences'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
+import type { TopicPrefill } from '../stores/ui'
 
 const ui = useUiStore()
 const projects = useProjectsStore()
@@ -16,6 +17,7 @@ const author = ref(defaultAuthor())
 const notes = ref('')
 const words = ref(2000)
 const extra = ref('')
+const topicMeta = ref<TopicPrefill['topicMeta'] | undefined>(undefined)
 const topicInput = ref<HTMLInputElement | null>(null)
 const creating = ref(false)
 
@@ -26,6 +28,7 @@ watch(
     author.value = defaultAuthor()
     const preferences = readPreferences()
     words.value = preferences.words
+    topicMeta.value = ui.newTopicPrefill?.topicMeta
     if (ui.newTopicPrefill) {
       topic.value = ui.newTopicPrefill.topic ?? ''
       notes.value = ui.newTopicPrefill.notes ?? ''
@@ -53,12 +56,14 @@ async function create(): Promise<void> {
         author: author.value,
         style: author.value.style || '有观点、好读、有节奏',
         extra: extra.value,
+        ...(topicMeta.value ? { topicMeta: topicMeta.value } : {}),
       },
     })
     ui.closeNewTopic()
     topic.value = ''
     notes.value = ''
     extra.value = ''
+    topicMeta.value = undefined
     await router.push({ name: 'workbench', params: { id: project.id } })
   } catch (e) {
     ui.notify(e instanceof Error ? e.message : String(e), true)

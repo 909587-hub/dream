@@ -11,14 +11,14 @@
       "label": "Anthropic / Claude",
       "kind": "anthropic",
       "baseUrlEnv": "ANTHROPIC_BASE_URL",
-      "baseUrl": "https://api.apinebula.org",
+      "baseUrl": "https://apinebula.cc",
       "apiKeyEnv": "ANTHROPIC_API_KEY"
     },
     "openai": {
       "label": "OpenAI 兼容端点",
       "kind": "openai",
       "baseUrlEnv": "OPENAI_BASE_URL",
-      "baseUrl": "https://api.apinebula.org/v1",
+      "baseUrl": "https://apinebula.cc/v1",
       "apiKeyEnv": "OPENAI_API_KEY"
     },
     "bailian": {

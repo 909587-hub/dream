@@ -110,7 +110,7 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 
 ## 选题推荐、正文评审与模型管理
 
-**选题推荐（首页）**：选一个行业（内置 20 个常见行业，可自行输入），后端并发检索权威新闻、官方网站和社交平台的最新动态，去重后交给 `outline` 角色归纳出最多 6 个选题建议（标题、切入角度、理由、关键词、参考来源）。检索全部失败或没有结果时会明确标黄提示，不会伪造选题。点击「用这个选题 →」会把标题、角度、理由和参考来源带入新建选题弹窗的补充要求。接口：`POST /api/topics/suggest`（`{ "industry": "..." }`，与步骤任务共用按 IP 的限流）。
+**选题推荐（首页）**：选一个行业（内置 20 个常见行业，可自行输入），后端并发检索权威新闻、官方网站和社交平台的最新动态，可选参考全网热榜（微博 / 百度 / 今日头条，跨平台聚类、热度分、10 分钟缓存与失败隔离，来源可在 `config/hot_sources.json` 配置），交给 `outline` 角色归纳选题卡片：类型（热点 / 常青 / 高频）、标题与标题候选、切入角度、理由、关键词、推荐框架、点击潜力、工作量、评分拆分与来源。评分按 `热度×0.3 + 相关度×0.4 + 切入价值×0.3` 后端重算，叠加内容风格加成（≤ +2），并执行黑名单过滤、相似标题去重、近 7/30 天历史降权与热点/常青/高频配比。首页可打开「选题偏好」配置关注领域、目标读者、内容风格、黑名单、常青方向、默认是否参考热榜与每次推荐数量（保存在 `data/topic_profile.json`）。检索全部失败或没有结果时会明确标黄提示，不会伪造选题。点击「用这个选题 →」会把标题、角度、理由、来源带入新建选题弹窗，并把 `topicMeta`（关键词 / 类型 / 框架 / 总分）写入项目 `requirements.topicMeta`，供后续历史去重使用。接口：`POST /api/topics/suggest`（`{ "industry": "...", "includeHot"?: bool, "limit"?: int }`）、`GET/PUT /api/topics/profile`，与步骤任务共用按 IP 的限流。
 
 **正文评审（正文步骤内，「评审（参考）」卡片）**：对已生成的正文做两件事——
 - 确定性规则检查：套话/模板腔、小标题样式、收尾段句式重复、段落长短变化、`[n]` 引用标注、跨节重复片段、破折号密度、章节字数偏离大纲，共 8 项；
@@ -196,7 +196,7 @@ frontend/
   playwright.config.ts
 data/                       运行时数据：app.db + assets/（gitignore）
 docs/architecture.md        技术框架与阶段说明
-docs/topic-selection-plan.md 选题系统开发方案（选题推荐已按 baseline 实现，见 `pipeline/topics.py`）
+docs/topic-selection-plan.md 选题系统开发方案（M1–M3 已实现：`pipeline/topics.py` / `topic_scoring.py` / `hotlists.py`、`services/topic_profile.py`、`config/hot_sources.json`）
 Dockerfile                  多阶段镜像：Node 构建前端 → Python 运行后端
 docker-compose.yml          单容器编排（127.0.0.1:8001，挂载 data/ 与 config/models.json）
 .github/workflows/ci.yml    后端 / 前端 / 镜像构建三组 CI 任务
