@@ -4,12 +4,14 @@ import { previewUrl } from '../api/projects'
 import { readPreferences } from '../utils/preferences'
 import { useHealthStore } from '../stores/health'
 import { useProjectsStore } from '../stores/projects'
+import { useSkillStore } from '../stores/skill'
 import { useUiStore } from '../stores/ui'
 import type { Project } from '../types/project'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'cover'] }>()
 const projects = useProjectsStore()
+const skillStore = useSkillStore()
 const health = useHealthStore()
 const ui = useUiStore()
 
@@ -46,6 +48,23 @@ watch(
     showContents.value = options?.showContents ?? false
     showFollow.value = options?.showFollow ?? false
     previewTick.value += 1
+  },
+  { immediate: true },
+)
+
+watch(
+  [() => props.project.id, theme, insertAt, showCredits, showSources, showContents, showFollow],
+  () => {
+    skillStore.setDraft(props.project.id, 'layout', {
+      options: {
+        theme: theme.value,
+        insertAt: insertAt.value,
+        showCredits: showCredits.value,
+        showSources: showSources.value,
+        showContents: showContents.value,
+        showFollow: showFollow.value,
+      },
+    })
   },
   { immediate: true },
 )

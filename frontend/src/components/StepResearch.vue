@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import DegradedNote from './DegradedNote.vue'
 import { useStepJob } from '../composables/useStepJob'
+import { useSkillStore } from '../stores/skill'
 import type { Project } from '../types/project'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'topic' | 'outline'] }>()
 const { job, runStep } = useStepJob()
+const skillStore = useSkillStore()
 const research = computed(() => props.project.research)
 const digest = computed(() => research.value?.digest ?? null)
 const brief = computed(() => props.project.requirements.brief ?? research.value?.brief)
 const changed = computed(() => research.value && JSON.stringify(brief.value) !== JSON.stringify(research.value.brief))
 const busy = computed(() => job.busyFor(props.project.id))
+
+watch(
+  brief,
+  (b) => {
+    skillStore.setDraft(props.project.id, 'research', b?.theme ? { brief: { ...b } } : {})
+  },
+  { immediate: true, deep: true },
+)
 
 async function start(): Promise<void> {
   if (busy.value) return
@@ -71,7 +81,7 @@ async function start(): Promise<void> {
       </div>
 
       <div v-if="digest.gaps.length" class="note warn">
-        资料缺口：{{ digest.gaps.join('；') }}
+        资料缺口（仅内部参考，不会写进正文）：{{ digest.gaps.join('；') }}
       </div>
     </template>
 

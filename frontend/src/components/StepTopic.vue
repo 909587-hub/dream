@@ -5,12 +5,14 @@ import AuthorPicker from './AuthorPicker.vue'
 import { defaultAuthor } from '../utils/authors'
 import { useStepJob } from '../composables/useStepJob'
 import { useProjectsStore } from '../stores/projects'
+import { useSkillStore } from '../stores/skill'
 import { useUiStore } from '../stores/ui'
 import type { Project } from '../types/project'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'research'] }>()
 const projects = useProjectsStore()
+const skillStore = useSkillStore()
 const ui = useUiStore()
 const { job } = useStepJob()
 
@@ -21,8 +23,8 @@ const author = ref(props.project.requirements.author ?? defaultAuthor())
 
 const research = computed(() => props.project.research)
 const fields = {
-  theme: '文章主题', question: '核心问题', hook: '热点切入点', thesis: '初步观点（可根据证据修正）',
-  genre: '文章类型', audience: '目标读者', takeaway: '读者收获', avoid: '避免方向',
+  theme: '文章主题', question: '读者真正关心的问题', hook: '切入的引子或场景', thesis: '文章主线判断',
+  genre: '文章类型（默认公众号文章）', audience: '目标读者', takeaway: '读者收获', avoid: '避免方向',
 }
 const brief = ref<Record<string, string>>({})
 const saving = ref(false)
@@ -32,7 +34,10 @@ watch(() => [props.project.id, research.value?.brief] as const, () => {
   brief.value = { ...(props.project.requirements.brief ?? research.value?.brief) }
   preview.value = false
 }, { immediate: true })
-watch([topic, notes], () => { preview.value = false })
+watch([topic, notes], () => {
+  preview.value = false
+  skillStore.setDraft(props.project.id, 'topic', { topic: topic.value, notes: notes.value })
+}, { immediate: true })
 
 async function plan(): Promise<void> {
   const id = props.project.id
@@ -61,7 +66,7 @@ async function start(): Promise<void> {
     brief: confirmed,
     words: Number(words.value) || props.project.requirements.words,
     author: author.value,
-    style: author.value.style || '专业、克制、有信息密度',
+    style: author.value.style || '有观点、好读、有节奏',
   }
   try {
     await projects.updateMeta(props.project.id, { topic: t, notes: notes.value, requirements })

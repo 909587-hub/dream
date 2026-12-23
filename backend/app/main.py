@@ -26,11 +26,13 @@ from app.api.jobs import router as jobs_router
 from app.api.models import router as models_router
 from app.api.pipeline import router as pipeline_router
 from app.api.projects import router as projects_router
+from app.api.skills import router as skills_router
 from app.api.topics import router as topics_router
 from app.api.usage import router as usage_router
 from app.db import init_db, reset_db, run_migrations
 from app.errors import AppError
 from app.logging_setup import configure_logging, request_id_var
+from app.providers.llm import LLMError
 from app.services.models_admin import ModelAdmin
 from app.services.rate_limit import RateLimiter
 from app.settings import get_settings
@@ -129,6 +131,13 @@ def _register_error_handlers(app: FastAPI) -> None:
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
 
+    @app.exception_handler(LLMError)
+    async def _llm_error(_: Request, exc: LLMError) -> JSONResponse:
+        return JSONResponse(
+            status_code=502,
+            content={"error": {"code": "llm_error", "message": exc.message}},
+        )
+
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
@@ -176,6 +185,7 @@ def create_app(
     app.include_router(usage_router, prefix="/api")
     app.include_router(models_router, prefix="/api")
     app.include_router(topics_router, prefix="/api")
+    app.include_router(skills_router, prefix="/api")
 
     assets_dir = settings.data_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)

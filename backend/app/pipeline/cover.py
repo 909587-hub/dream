@@ -47,6 +47,47 @@ def style_list() -> list[dict[str, Any]]:
     return [{"key": k, "label": v["label"]} for k, v in STYLES.items()]
 
 
+DEFAULT_STYLE_KEY = "editorial"
+DEFAULT_SIZE = "2048x1152"
+
+
+def cover_settings(options: dict[str, Any] | None = None) -> dict[str, Any]:
+    """把封面参数归一成实际会提交的值；封面生成与 Skill 预览共用。"""
+    options = options or {}
+    raw_style = options.get("style") or ""
+    style = STYLES.get(raw_style) or STYLES[DEFAULT_STYLE_KEY]
+    size = options.get("size") or DEFAULT_SIZE
+    raw_count = js_number(options.get("count"))
+    count = min(max(2 if raw_count != raw_count or raw_count == 0 else raw_count, 1), 4)
+    use_materials = options.get("useMaterials") is not False
+    return {
+        "style": style,
+        "styleKey": raw_style if raw_style in STYLES else DEFAULT_STYLE_KEY,
+        "styleRequested": options.get("style") or DEFAULT_STYLE_KEY,
+        "size": size,
+        "count": count,
+        "useMaterials": use_materials,
+        "extra": str(options.get("extra") or ""),
+    }
+
+
+def build_cover_brief_prompt(article: dict[str, Any], settings: dict[str, Any]) -> str:
+    excerpt = "\n\n".join(
+        f"## {s.get('heading')}\n{strip_md(s.get('markdown'))[:400]}"
+        for s in article.get("sections") or []
+    )[:6000]
+    subtitle_line = f"导语：{article.get('subtitle')}\n" if article.get("subtitle") else ""
+    extra_line = f"\n额外要求：{settings['extra']}" if settings.get("extra") else ""
+    return (
+        f"标题：{article.get('title')}\n"
+        f"{subtitle_line}"
+        f"正文节选：\n"
+        f"{excerpt}\n"
+        f"\n"
+        f"期望风格：{settings['style']['label']}{extra_line}"
+    )
+
+
 async def run_cover(
     article: dict[str, Any],
     illustrations: dict[str, Any] | None = None,
@@ -54,35 +95,21 @@ async def run_cover(
     on_progress: Any = noop,
 ) -> dict[str, Any]:
     options = options or {}
-    style = STYLES.get(options.get("style") or "") or STYLES["editorial"]
-    size = options.get("size") or "2048x1152"
-    raw_count = js_number(options.get("count"))
-    count = min(max(2 if raw_count != raw_count or raw_count == 0 else raw_count, 1), 4)
-    use_materials = options.get("useMaterials") is not False
+    settings = cover_settings(options)
+    style = settings["style"]
+    size = settings["size"]
+    count = settings["count"]
+    use_materials = settings["useMaterials"]
 
     await report(on_progress, {"stage": "brief", "message": "正在读正文、提炼封面创意…"})
 
     # 1) 读正文，提炼画面创意
-    excerpt = "\n\n".join(
-        f"## {s.get('heading')}\n{strip_md(s.get('markdown'))[:400]}"
-        for s in article.get("sections") or []
-    )[:6000]
-
-    subtitle_line = f"导语：{article.get('subtitle')}\n" if article.get("subtitle") else ""
-    extra_line = f"\n额外要求：{options.get('extra')}" if options.get("extra") else ""
     brief: dict[str, Any]
     try:
         data, _comp = await complete_json(
             "outline",
             system=BRIEF_SYSTEM,
-            prompt=(
-                f"标题：{article.get('title')}\n"
-                f"{subtitle_line}"
-                f"正文节选：\n"
-                f"{excerpt}\n"
-                f"\n"
-                f"期望风格：{style['label']}{extra_line}"
-            ),
+            prompt=build_cover_brief_prompt(article, settings),
         )
         data = data if isinstance(data, dict) else {}
         brief = {

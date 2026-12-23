@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models import Job, iso, utcnow
 from app.services import artifacts as artifact_service
 from app.services import jobs as job_service
+from app.services import skill_runs as skill_run_service
 from app.services import usage as usage_service
 from app.workers.context import JobContext
 from app.workers.errors import RetryableError
@@ -151,6 +152,13 @@ class JobRunner:
             await self._finish_failed(job_id, f"步骤 {step} 暂不可用，无法执行")
             return
 
+        # 真正执行前记录本次实际提交的 Skill 快照；快照失败不影响任务本身
+        try:
+            async with self._session_factory() as session:
+                await skill_run_service.record_job_start(session, job_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("skill_snapshot_failed", extra={"jobId": job_id, "step": step})
+
         ctx = JobContext(
             job_id=job_id,
             project_id=project_id,
@@ -222,6 +230,9 @@ class JobRunner:
                 job.result = {"artifactVersion": artifact.version}
                 job.error = None
                 job.finished_at = utcnow()
+                await skill_run_service.finish_run(
+                    session, job_id, status="succeeded", artifact_version=artifact.version
+                )
                 await session.commit()
                 await job_service.append_event(
                     session,
@@ -250,6 +261,7 @@ class JobRunner:
                 job.status = "failed"
                 job.error = message
                 job.finished_at = utcnow()
+                await skill_run_service.finish_run(session, job_id, status="failed", error=message)
                 await session.commit()
                 await job_service.append_event(
                     session,
@@ -278,6 +290,7 @@ class JobRunner:
                     return
                 job.status = "canceled"
                 job.finished_at = utcnow()
+                await skill_run_service.finish_run(session, job_id, status="canceled")
                 await session.commit()
                 await job_service.append_event(
                     session,
@@ -308,6 +321,7 @@ class JobRunner:
                 job.status = "queued"
                 job.error = message
                 job.next_run_at = utcnow() + timedelta(seconds=delay)
+                await skill_run_service.mark_retrying(session, job_id, error=message)
                 await session.commit()
                 await job_service.append_event(
                     session,
@@ -350,6 +364,7 @@ class JobRunner:
                 .where(Job.id.in_(ids))
                 .values(status="failed", error="服务重启，任务中断", finished_at=now)
             )
+            await skill_run_service.mark_stale(session, ids, "服务重启，任务中断")
             await session.commit()
             for jid in ids:
                 await job_service.append_event(

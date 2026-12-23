@@ -20,6 +20,7 @@ def test_migrations_create_all_tables_and_are_idempotent(tmp_path):
         "artifacts",
         "jobs",
         "job_events",
+        "skill_runs",
         "assets",
         "usage",
         "alembic_version",

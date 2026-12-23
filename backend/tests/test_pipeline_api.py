@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.pipeline.layout import run_layout
+from app.providers.llm import LLMError
 from tests.conftest import create_project, wait_job
 
 ARTICLE: dict[str, Any] = {
@@ -101,6 +102,22 @@ def seed(
     if with_cover:
         run_step(client, register, pid, "cover", COVER)
     return pid
+
+
+def test_brief_preview_llm_error_returns_502(client: TestClient, monkeypatch: Any) -> None:
+    from app.api import pipeline as pipeline_api
+
+    async def fail(topic: str, notes: str) -> dict[str, str]:
+        raise LLMError('角色 "outline"（openai）缺少 API Key')
+
+    monkeypatch.setattr(pipeline_api, "preview_brief", fail)
+    p = create_project(client)
+    res = client.post(f"/api/projects/{p['id']}/brief/preview", json={"topic": "测试"})
+    assert res.status_code == 502
+    assert res.json()["error"] == {
+        "code": "llm_error",
+        "message": '角色 "outline"（openai）缺少 API Key',
+    }
 
 
 def test_brief_preserves_existing_article(client: TestClient, register: Any) -> None:

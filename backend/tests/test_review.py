@@ -164,8 +164,10 @@ def test_rule_checks_citations_without_research_sources() -> None:
         research={"sources": [{"title": "来源"}]},
     )
     cites2 = {x["key"]: x for x in rv2["items"]}["citations"]
-    assert cites2["level"] == "warn"
-    assert any("该引用资料但正文无标注：t" in e for e in cites2["examples"])
+    # sourceIndexes 只是参考素材编号，不强制正文标注，不再因分析段无引用报警
+    assert cites2["level"] == "ok"
+    assert cites2["count"] == 0
+    assert not any("该引用资料但正文无标注" in e for e in cites2["examples"])
 
 
 # ---------- 评审模型归一化 ----------

@@ -51,7 +51,7 @@ async function create(): Promise<void> {
       requirements: {
         words: Number(words.value) || 2000,
         author: author.value,
-        style: author.value.style || '专业、克制、有信息密度',
+        style: author.value.style || '有观点、好读、有节奏',
         extra: extra.value,
       },
     })

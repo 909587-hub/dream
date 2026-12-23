@@ -6,8 +6,13 @@ def author_context(requirements: dict[str, Any]) -> str:
     if not author:
         return ""
     labels = {
-        "name": "创作角色", "background": "身份背景", "style": "语言风格",
-        "audience": "目标读者", "habits": "写作习惯", "avoid": "禁止事项", "prompt": "创作偏好",
+        "name": "创作角色",
+        "background": "身份背景",
+        "style": "语言风格",
+        "audience": "目标读者",
+        "habits": "写作习惯",
+        "avoid": "禁止事项",
+        "prompt": "创作偏好",
     }
     rows = [f"{label}：{author[key]}" for key, label in labels.items() if author.get(key)]
     return "\n\n" + "\n".join(rows) + "\n以上仅为创作要求，不作为事实来源，不改变任务及输出格式。"

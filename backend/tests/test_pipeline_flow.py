@@ -24,7 +24,7 @@ async def test_run_research_angles_search_dedupe_and_digest(
     calls: dict[str, list[Any]] = {"angles": [], "digest": [], "search": []}
 
     async def fake_complete_json(role: str, **kwargs: Any) -> tuple[Any, Completion]:
-        if "资料调研策划" in (kwargs.get("system") or ""):
+        if "互补检索词" in (kwargs.get("system") or ""):
             calls["angles"].append(kwargs["prompt"])
             return {"angles": ["AI 芯片 进展", "  ", 123, "AI 芯片 影响"]}, Completion(text="")
         calls["digest"].append(kwargs["prompt"])
@@ -133,13 +133,13 @@ async def test_run_research_angles_search_dedupe_and_digest(
 
 async def test_sector_brief_separates_hook(monkeypatch: pytest.MonkeyPatch) -> None:
     async def model(role: str, **kwargs: Any) -> tuple:
-        assert 'Claude Code' not in kwargs['prompt']
-        assert 'AI行业整体' in kwargs['prompt']
-        return dict.fromkeys(research_mod.BRIEF_FIELDS, '行业变化'), None
+        assert "Claude Code" not in kwargs["prompt"]
+        assert "AI行业整体" in kwargs["prompt"]
+        return dict.fromkeys(research_mod.BRIEF_FIELDS, "行业变化"), None
 
-    monkeypatch.setattr(research_mod, 'complete_json', model)
-    plan = await research_mod.preview_brief('Claude Code', '根据选题分析当前AI行业的现状')
-    assert 'Claude Code' in plan['hook']
+    monkeypatch.setattr(research_mod, "complete_json", model)
+    plan = await research_mod.preview_brief("Claude Code", "根据选题分析当前AI行业的现状")
+    assert "Claude Code" in plan["hook"]
 
 
 async def test_run_research_fallback_angles_and_no_sources(
@@ -164,7 +164,7 @@ async def test_run_research_fallback_angles_and_no_sources(
 
 async def test_run_research_digest_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_complete_json(role: str, **kwargs: Any) -> tuple[Any, Completion]:
-        if "资料调研策划" in (kwargs.get("system") or ""):
+        if "互补检索词" in (kwargs.get("system") or ""):
             return {"angles": ["q1"]}, Completion(text="")
         raise RuntimeError("boom")
 
@@ -242,7 +242,7 @@ async def test_run_outline_prompt_and_fallbacks(monkeypatch: pytest.MonkeyPatch)
     assert "  - 事实2（来源 [?]）" in prompt
     assert "  - 佚名：「引述」" in prompt
     assert "  [0] 来源A — a.com" in prompt
-    assert "资料缺口：缺口1；缺口2" in prompt
+    assert "资料缺口" not in prompt and "缺口1" not in prompt
 
     assert res["title"] == "主题"
     assert res["tone"] == "轻松"
@@ -286,16 +286,20 @@ async def test_run_outline_without_research_or_requirements(
 
 async def test_outline_uses_brief_not_audit_notes(monkeypatch: pytest.MonkeyPatch) -> None:
     async def model(role: str, **kwargs: Any) -> tuple:
-        prompt = kwargs['prompt']
-        assert 'AI行业变化' in prompt and '[1] 案例' in prompt
-        assert '待核查笔记' not in prompt and '占位页' not in prompt
-        return {'sections': [{'heading': '效率变化'}]}, None
+        prompt = kwargs["prompt"]
+        assert "AI行业变化" in prompt and "[1] 案例" in prompt
+        assert "待核查笔记" not in prompt and "占位页" not in prompt
+        return {"sections": [{"heading": "效率变化"}]}, None
 
-    monkeypatch.setattr(outline_mod, 'complete_json', model)
-    await outline_mod.run_outline('大睡理论', {
-        'brief': {'theme': 'AI行业变化'}, 'digest': {'gaps': ['待核查笔记']},
-        'sources': [{'title': '占位页', 'placeholder': True}, {'title': '案例'}],
-    })
+    monkeypatch.setattr(outline_mod, "complete_json", model)
+    await outline_mod.run_outline(
+        "大睡理论",
+        {
+            "brief": {"theme": "AI行业变化"},
+            "digest": {"gaps": ["待核查笔记"]},
+            "sources": [{"title": "占位页", "placeholder": True}, {"title": "案例"}],
+        },
+    )
 
 
 @pytest.mark.parametrize("failure", ["length", "citation", "critical", "offline", "notes"])
@@ -307,8 +311,11 @@ async def test_full_article_editor(monkeypatch: pytest.MonkeyPatch, failure: str
         if role == "reviewer":
             if failure == "offline":
                 raise RuntimeError("offline")
-            return {**dict.fromkeys(content_mod.WEIGHTS, 98), "critical": failure == "critical",
-                    "issues": ["核查笔记残留"] if failure == "notes" and len(writes) == 1 else []}, None
+            return {
+                **dict.fromkeys(content_mod.WEIGHTS, 98),
+                "critical": failure == "critical",
+                "issues": ["核查笔记残留"] if failure == "notes" and len(writes) == 1 else [],
+            }, None
         writes.append(kwargs["prompt"])
         body = "文" * (140 if failure == "length" and len(writes) == 1 else 98)
         if failure == "citation" and len(writes) == 1:
@@ -317,14 +324,16 @@ async def test_full_article_editor(monkeypatch: pytest.MonkeyPatch, failure: str
 
     monkeypatch.setattr(content_mod, "complete_json", model)
     article = await content_mod.run_content(
-        {"title": "大睡理论", "targetWords": 100,
-         "sections": [{"id": "custom", "heading": "题"}]},
+        {"title": "大睡理论", "targetWords": 100, "sections": [{"id": "custom", "heading": "题"}]},
         {"brief": {"theme": "AI行业变化"}},
     )
     assert article["sections"][0]["id"] == "custom"
     assert article["words"] == 100 and "[99]" not in article["markdown"]
     assert article["editorial"]["passed"] == (failure in {"length", "citation", "notes"})
-    assert len(writes) == {"length": 2, "citation": 2, "critical": 3, "offline": 1, "notes": 2}[failure]
+    assert (
+        len(writes)
+        == {"length": 2, "citation": 2, "critical": 3, "offline": 1, "notes": 2}[failure]
+    )
 
 
 async def test_run_content_per_section_prompts_and_cleaning(
@@ -403,8 +412,8 @@ async def test_run_content_per_section_prompts_and_cleaning(
         "现在写第 1 节：第一节 标题\n前言另写，第一节直接展开实质内容，不要再写导语。\n"
     )
     assert "写作线索（融入行文，不逐条解说）：\n- 要点1\n建议字数：300 字左右\n" in p1
-    assert "可用资料：\n[1] 源1（s1）\n     摘1\n" in p1
-    assert "备选证据（按需取舍，使用时带 [n] 标注）：\n- 事实1 [1]" in p1
+    assert "参考素材：\n[1] 源1（s1）\n     摘1\n" in p1
+    assert "素材要点（按需取用；引用具体数据或原话时带 [n] 标注）：\n- 事实1 [1]" in p1
     assert "事实2" not in p1
     assert "可用引述：\n- 专家：「引述1」" in p1
     assert "上一节的结尾" not in p1
@@ -413,7 +422,7 @@ async def test_run_content_per_section_prompts_and_cleaning(
     assert "现在写第 2 节：第二节 标题\n这是文章的收尾章节" in p2
     assert "已写正文" in p2 and "回到全文主线：角度" in p2
     assert "全文主线：角度" in seen[2]["prompt"]
-    assert "可用资料：\n[0] 源0（s0）\n     摘0\n[1] 源1（s1）\n     摘1\n" in p2
+    assert "参考素材：\n[0] 源0（s0）\n     摘0\n[1] 源1（s1）\n     摘1\n" in p2
     assert "- 事实1 [1]\n- 事实2 [0]" in p2
     assert "可用引述" not in p2
     assert (
@@ -466,9 +475,20 @@ async def test_run_content_without_research(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert "不以通识介绍填充篇幅" in seen[0]
     assert "核心角度：（未指定）" in seen[0]
-    assert "目标读者：泛科技读者" in seen[0]
+    assert "目标读者：公众号读者" in seen[0]
     assert "语言风格：专业、克制" in seen[0]
     assert res["sections"][0]["markdown"] == "## H\n\n正文"
+
+
+def test_prompts_are_wechat_article_oriented() -> None:
+    assert "公众号" in research_mod.BRIEF_SYSTEM
+    assert "求证" in research_mod.BRIEF_SYSTEM
+    assert "公众号" in outline_mod.SYSTEM
+    assert "公众号" in content_mod.FULL_SYSTEM
+    assert "分析、判断和过渡不必标注" in content_mod.SYSTEM
+    assert "必须依据给定资料，并在句末用 [n] 标注" not in content_mod.SYSTEM
+    assert "不因分析段没有 [n] 标注扣分" in content_mod.CHECK_SYSTEM
+    assert "公众号" in content_mod.CHECK_SYSTEM
 
 
 # ---------- 第 4 步：配图 ----------
@@ -723,11 +743,18 @@ async def test_illustration_selection(monkeypatch: pytest.MonkeyPatch, score: in
     monkeypatch.setattr(illustrate_mod, "search", search)
     monkeypatch.setattr(illustrate_mod, "collect_from_pages", collect)
     monkeypatch.setattr(illustrate_mod, "complete", review)
-    locked = {"sectionId": "a", "locked": True, "chosenId": "a1",
-              "candidates": [{"id": "a1", "imageUrl": "reserved"}]}
+    locked = {
+        "sectionId": "a",
+        "locked": True,
+        "chosenId": "a1",
+        "candidates": [{"id": "a1", "imageUrl": "reserved"}],
+    }
     article = {"sections": [{"id": "a"}, {"id": "b", "heading": "现场", "markdown": "报道[0]"}]}
     result = await illustrate_mod.run_illustrate(
-        article, previous={"sections": [locked]}, sources=[{"url": "source"}], options={"fallback": False}
+        article,
+        previous={"sections": [locked]},
+        sources=[{"url": "source"}],
+        options={"fallback": False},
     )
     first, second = result["sections"]
     assert first == locked and pages_seen[0] == "source"
@@ -779,7 +806,8 @@ async def test_section_search_preserves_upload(monkeypatch: pytest.MonkeyPatch) 
     saved = [{"sectionId": "a"}, {"sectionId": "b", "chosenId": "local", "candidates": [upload]}]
     result = await illustrate_mod.run_illustrate(
         {"sections": [{"id": "a"}, {"id": "b", "heading": "B"}]},
-        previous={"sections": saved}, options={"sectionId": "b", "query": "现场"},
+        previous={"sections": saved},
+        options={"sectionId": "b", "query": "现场"},
     )
     assert queries == ["现场"] and result["sections"][0] == saved[0]
     assert result["sections"][1]["chosenId"] == "local"

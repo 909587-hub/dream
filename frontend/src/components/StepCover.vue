@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useStepJob } from '../composables/useStepJob'
 import { useHealthStore } from '../stores/health'
 import { useProjectsStore } from '../stores/projects'
+import { useSkillStore } from '../stores/skill'
 import { useUiStore } from '../stores/ui'
 import type { Project } from '../types/project'
 import { readPreferences } from '../utils/preferences'
@@ -10,6 +11,7 @@ import { readPreferences } from '../utils/preferences'
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'layout'] }>()
 const projects = useProjectsStore()
+const skillStore = useSkillStore()
 const health = useHealthStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
@@ -63,6 +65,22 @@ const briefRows = computed(() => {
     ] as const
   ).filter(([, v]) => Boolean(v))
 })
+
+watch(
+  [() => props.project.id, style, count, size, extra, useMaterials],
+  () => {
+    skillStore.setDraft(props.project.id, 'cover', {
+      options: {
+        style: style.value,
+        count: Number(count.value),
+        size: size.value,
+        extra: extra.value,
+        useMaterials: useMaterials.value,
+      },
+    })
+  },
+  { immediate: true },
+)
 
 async function generate(): Promise<void> {
   if (job.busyFor(props.project.id)) return

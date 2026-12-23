@@ -1,0 +1,433 @@
+"""Skill 清单与提交预览接口测试：预览不调用模型，只暴露将提交的输入、提示词与输出契约。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from tests.conftest import create_project, wait_job
+
+RESEARCH: dict[str, Any] = {
+    "brief": {
+        "genre": "事件解读",
+        "theme": "AI 芯片价格战",
+        "hook": "从财报切入",
+        "question": "价格战怎么打起来的",
+        "thesis": "成本结构决定降价空间",
+        "audience": "公众号读者",
+        "avoid": "写成股评",
+        "takeaway": "看懂算力成本",
+    },
+    "topic": "AI 芯片价格战背后的算力账",
+    "angles": ["AI 芯片 价格战"],
+    "sources": [
+        {
+            "title": "来源一",
+            "url": "https://s/1",
+            "site": "s.com",
+            "date": "2026-01-01",
+            "snippet": "摘要一",
+        },
+        {
+            "title": "来源二",
+            "url": "https://s/2",
+            "site": "t.com",
+            "date": "",
+            "snippet": "摘要二",
+        },
+    ],
+    "digest": {
+        "summary": "资料概述",
+        "angles": ["成本"],
+        "facts": [{"point": "事实一", "sourceIndex": 0}],
+        "quotes": [{"text": "原话", "speaker": "某人", "sourceIndex": 1}],
+        "gaps": ["缺数据"],
+    },
+    "degraded": False,
+    "note": "",
+}
+
+OUTLINE: dict[str, Any] = {
+    "title": "算力账本",
+    "subtitle": "副标题",
+    "angle": "成本结构决定降价空间",
+    "audience": "公众号读者",
+    "tone": "克制",
+    "targetWords": 2000,
+    "sections": [
+        {
+            "id": "s1",
+            "heading": "价格战怎么打起来的",
+            "summary": "梳理降价节奏",
+            "points": ["事实一意味着什么"],
+            "sourceIndexes": [0],
+            "imageHint": "芯片产线",
+            "wordBudget": 800,
+        },
+        {
+            "id": "s2",
+            "heading": "成本从哪里省",
+            "summary": "拆解成本",
+            "points": ["成本结构"],
+            "sourceIndexes": [],
+            "imageHint": "晶圆",
+            "wordBudget": 800,
+        },
+    ],
+}
+
+ARTICLE: dict[str, Any] = {
+    "title": "算力账本",
+    "subtitle": "副标题",
+    "intro": "前言段落。",
+    "words": 1200,
+    "markdown": "前言段落。\n\n## 价格战怎么打起来的\n\n正文一 [0]。\n\n## 成本从哪里省\n\n正文二。",
+    "sections": [
+        {
+            "id": "s1",
+            "heading": "价格战怎么打起来的",
+            "markdown": "## 价格战怎么打起来的\n\n正文一 [0]。",
+            "words": 600,
+            "imageHint": "芯片产线",
+            "sourceIndexes": [0],
+        },
+        {
+            "id": "s2",
+            "heading": "成本从哪里省",
+            "markdown": "## 成本从哪里省\n\n正文二。",
+            "words": 600,
+            "imageHint": "晶圆",
+            "sourceIndexes": [],
+        },
+    ],
+}
+
+ILLUSTRATIONS: dict[str, Any] = {
+    "sections": [
+        {
+            "sectionId": "s1",
+            "heading": "价格战怎么打起来的",
+            "query": "",
+            "chosenId": "img1",
+            "candidates": [
+                {
+                    "id": "img1",
+                    "kind": "original",
+                    "imageUrl": "https://img/a.jpg",
+                }
+            ],
+        }
+    ],
+    "degraded": False,
+    "note": "",
+}
+
+
+def _seed(
+    client: TestClient,
+    register: Any,
+    *,
+    with_illustrations: bool = False,
+    outline: dict[str, Any] | None = None,
+) -> str:
+    def put_step(pid: str, step: str, result: Any) -> None:
+        async def _handler(_ctx: Any) -> Any:
+            return result
+
+        register(step, _handler)
+        res = client.post(f"/api/projects/{pid}/steps/{step}", json={})
+        assert res.status_code == 202, res.text
+        wait_job(client, res.json()["job_id"], ("succeeded",))
+
+    p = create_project(client, topic="AI 芯片价格战背后的算力账")
+    pid = p["id"]
+    put_step(pid, "research", RESEARCH)
+    put_step(pid, "outline", outline or OUTLINE)
+    put_step(pid, "content", ARTICLE)
+    if with_illustrations:
+        put_step(pid, "illustrate", ILLUSTRATIONS)
+    return pid
+
+
+def _preview(client: TestClient, pid: str, skill: str, params: dict[str, Any] | None = None) -> Any:
+    res = client.post(
+        f"/api/projects/{pid}/skills/{skill}/preview",
+        json={"params": params or {}},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_list_skills_manifest(client: TestClient) -> None:
+    res = client.get("/api/skills")
+    assert res.status_code == 200
+    skills = res.json()["skills"]
+    keys = [s["key"] for s in skills]
+    assert keys == [
+        "topic",
+        "research",
+        "outline",
+        "content",
+        "illustrate",
+        "layout",
+        "cover",
+        "review",
+    ]
+    for skill in skills:
+        assert skill["name"]
+        assert skill["version"]
+        assert skill["description"]
+        assert isinstance(skill["outputs"], list) and skill["outputs"]
+    by_key = {s["key"]: s for s in skills}
+    assert by_key["layout"]["models"] == []
+    assert by_key["review"]["runnable"] is True
+    assert by_key["topic"]["runnable"] is False
+    assert "apiKey" not in res.text and "api_key" not in res.text
+
+
+def test_preview_unknown_project_or_skill(client: TestClient) -> None:
+    p = create_project(client)
+    assert client.post(f"/api/projects/{p['id']}/skills/nope/preview", json={}).status_code == 404
+    assert client.post("/api/projects/nope/skills/outline/preview", json={}).status_code == 404
+
+
+def test_topic_preview_shows_topic_notes_and_prompt(client: TestClient) -> None:
+    p = create_project(client, topic="原始标题")
+    client.put(
+        f"/api/projects/{p['id']}",
+        json={"requirements": {"words": 2000, "style": "克制", "extra": "重点写成本"}},
+    )
+    data = _preview(
+        client,
+        p["id"],
+        "topic",
+        {"topic": "AI 芯片价格战", "notes": "重点解释成本结构"},
+    )
+    assert data["skill"]["key"] == "topic"
+    inputs = {i["key"]: i for i in data["inputs"]}
+    assert inputs["topic"]["value"] == "AI 芯片价格战"
+    assert "重点解释成本结构" in inputs["notes"]["value"]
+    assert "重点写成本" in inputs["notes"]["value"]
+    call = data["calls"][0]
+    assert call["role"] == "outline"
+    assert call["provider"] and call["model"]
+    assert "公众号主编" in call["system"]
+    assert "AI 芯片价格战" in call["prompt"]
+    assert "重点解释成本结构" in call["prompt"]
+    assert "重点写成本" in call["prompt"]
+    assert "api_key" not in str(data).lower() and "apikey" not in str(data).lower()
+    assert [o["key"] for o in data["outputs"]] == [
+        "genre",
+        "theme",
+        "hook",
+        "question",
+        "thesis",
+        "audience",
+        "avoid",
+        "takeaway",
+    ]
+
+
+def test_research_preview_unconfirmed_and_confirmed(client: TestClient) -> None:
+    p = create_project(client, topic="AI 芯片")
+    data = _preview(client, p["id"], "research")
+    calls = data["calls"]
+    assert [c["key"] for c in calls] == ["angles", "search", "digest"]
+    assert calls[0]["prompt"] == "选题：AI 芯片"
+    assert "互补检索词" in calls[0]["system"]
+    assert calls[1]["kind"] == "search"
+    assert calls[1]["limit"] == 8
+    assert "运行时插入" in calls[2]["prompt"]
+    assert "检索结果：" in calls[2]["prompt"]
+
+    confirmed = {
+        key: "值"
+        for key in ("genre", "theme", "hook", "question", "thesis", "audience", "avoid", "takeaway")
+    }
+    confirmed["theme"] = "AI 芯片产业"
+    data2 = _preview(client, p["id"], "research", {"brief": confirmed})
+    assert "已确认的创作方向" in data2["calls"][0]["prompt"]
+    assert "AI 芯片产业" in data2["calls"][0]["prompt"]
+    assert "AI 芯片产业" in data2["calls"][2]["prompt"]
+    assert {i["key"]: i for i in data2["inputs"]}["brief"]["present"] is True
+
+    # 缺少主题的 brief 会被忽略并提示
+    data3 = _preview(client, p["id"], "research", {"brief": {"theme": ""}})
+    assert any("缺少主题" in w for w in data3["warnings"])
+
+
+def test_outline_preview_uses_same_prompt_as_execution(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    data = _preview(client, pid, "outline")
+    call = data["calls"][0]
+    assert call["role"] == "outline"
+    assert "公众号主编" in call["system"]
+    assert "创作方向：" in call["prompt"]
+    assert "来源一 — 摘要一" in call["prompt"]
+    assert "来源一" in call["prompt"]
+    inputs = {i["key"]: i for i in data["inputs"]}
+    assert inputs["research"]["present"] is True
+    assert "2 条资料" in inputs["research"]["summary"]
+
+
+def test_outline_preview_without_research_warns(client: TestClient) -> None:
+    p = create_project(client, topic="单独选题")
+    data = _preview(client, p["id"], "outline")
+    assert any("尚未搜集资料" in w for w in data["warnings"])
+    assert "（暂无资料" in data["calls"][0]["prompt"]
+
+
+def test_content_preview_short_mode(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    data = _preview(client, pid, "content")
+    assert data["params"] == {"mode": "full", "targetWords": 2000}
+    calls = data["calls"]
+    assert [c["key"] for c in calls] == ["write", "check", "revise"]
+    assert calls[0]["role"] == "writer"
+    assert "公众号读者" in calls[0]["system"]
+    assert "参考素材（按需取用，引用具体数据或原话时带 [n] 标注）：" in calls[0]["prompt"]
+    assert "[0] 来源一" in calls[0]["prompt"]
+    assert "原始选题：AI 芯片价格战背后的算力账" in calls[0]["prompt"]
+    assert calls[1]["role"] == "reviewer"
+    assert calls[1]["prompt"].startswith(calls[0]["prompt"])
+    assert "（运行时填入本轮生成的完整正文 Markdown）" in calls[1]["prompt"]
+    assert calls[2]["role"] == "writer"
+    assert "原稿：" in calls[2]["prompt"]
+    assert "修改建议：" in calls[2]["prompt"]
+    assert any("素材引用范围：1 条" in n for n in data["notes"])
+    assert [o["key"] for o in data["outputs"]][-1] == "editorial"
+
+
+def test_content_preview_long_mode_uses_section_prompt(client: TestClient, register: Any) -> None:
+    long_outline = {**OUTLINE, "targetWords": 4200}
+    pid = _seed(client, register, outline=long_outline)
+    data = _preview(client, pid, "content")
+    assert data["params"] == {"mode": "sections", "targetWords": 4200}
+    calls = {c["key"]: c for c in data["calls"]}
+    assert calls["write_section"]["system"].startswith("你是这篇文章的作者")
+    assert "现在写第 1 节：价格战怎么打起来的" in calls["write_section"]["prompt"]
+    assert "已写正文" not in calls["write_section"]["prompt"]
+    assert "前言约" in calls["intro"]["prompt"]
+    assert calls["intro"]["role"] == "writer"
+    assert any("分节写作模式" in n for n in data["notes"])
+
+
+def test_content_preview_missing_outline_is_not_ready(client: TestClient) -> None:
+    p = create_project(client)
+    data = _preview(client, p["id"], "content")
+    assert data["ready"] is False
+    assert data["calls"] == []
+    assert any("缺少输入：大纲" in w for w in data["warnings"])
+
+
+def test_illustrate_preview_reflects_options(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    data = _preview(client, pid, "illustrate", {"verify": True, "fallback": True})
+    call_keys = [c["key"] for c in data["calls"]]
+    assert call_keys == ["terms", "search", "vision", "image"]
+    assert "画面建议：芯片产线" in data["calls"][0]["prompt"]
+    assert "视觉审核" in data["calls"][2]["label"]
+    assert data["calls"][2]["kind"] == "vision"
+    assert "写实新闻摄影风格" in data["calls"][3]["prompt"]
+
+    off = _preview(client, pid, "illustrate", {"verify": False, "fallback": False})
+    assert [c["key"] for c in off["calls"]] == ["terms", "search"]
+    assert any("未开启视觉审核" in n for n in off["notes"])
+    assert any("未开启自动生成示意图" in n for n in off["notes"])
+
+    custom = _preview(client, pid, "illustrate", {"query": "芯片 工厂", "generate": True})
+    assert [c["key"] for c in custom["calls"]] == ["image"]
+    assert any("自定义检索词" in n for n in custom["notes"])
+
+
+def test_illustrate_preview_missing_article_is_not_ready(client: TestClient) -> None:
+    p = create_project(client)
+    data = _preview(client, p["id"], "illustrate")
+    assert data["ready"] is False
+    assert data["calls"] == []
+    assert any("缺少输入：正文" in w for w in data["warnings"])
+
+
+def test_layout_preview_is_deterministic(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register, with_illustrations=True)
+    data = _preview(
+        client,
+        pid,
+        "layout",
+        {"options": {"theme": "night", "showContents": True, "showFollow": True}},
+    )
+    assert data["calls"] == []
+    assert data["ready"] is True
+    inputs = {i["key"]: i for i in data["inputs"]}
+    assert inputs["article"]["present"] is True
+    assert inputs["illustrations"]["summary"] == "1 节已选图"
+    assert inputs["options"]["value"]["theme"] == "night"
+    assert inputs["options"]["value"]["showFollow"] is True
+    assert any("目录仅在" in w for w in data["warnings"])
+    assert "markdown" in [o["key"] for o in data["outputs"]]
+
+
+def test_layout_preview_missing_article_is_not_ready(client: TestClient) -> None:
+    p = create_project(client)
+    data = _preview(client, p["id"], "layout")
+    assert data["ready"] is False
+    assert any("缺少输入：正文" in w for w in data["warnings"])
+    assert data["calls"] == []
+
+
+def test_cover_preview_shows_brief_and_image_prompt(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register, with_illustrations=True)
+    data = _preview(
+        client,
+        pid,
+        "cover",
+        {"options": {"style": "tech", "count": 3, "size": "1024x1024", "extra": "冷色调"}},
+    )
+    calls = {c["key"]: c for c in data["calls"]}
+    assert calls["brief"]["role"] == "outline"
+    assert "期望风格：科技质感" in calls["brief"]["prompt"]
+    assert "额外要求：冷色调" in calls["brief"]["prompt"]
+    assert "## 价格战怎么打起来的" in calls["brief"]["prompt"]
+    assert calls["image"]["kind"] == "image"
+    assert calls["image"]["size"] == "1024x1024"
+    assert "参考图提供的是文章中的真实画面素材" in calls["image"]["prompt"]
+    assert "科技产品大片风格" in calls["image"]["prompt"]
+    options = {i["key"]: i for i in data["inputs"]}["options"]
+    assert options["value"]["count"] == 3
+    assert data["params"]["count"] == 3
+    assert "3 次" in calls["image"]["note"]
+    assert "附带 1 张参考图" in calls["image"]["note"]
+
+
+def test_cover_preview_unknown_style_warns(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    data = _preview(client, pid, "cover", {"options": {"style": "unknown"}})
+    assert any("未知封面风格" in w for w in data["warnings"])
+    assert any("没有选中的真实原图" in w for w in data["warnings"])
+    assert data["params"]["count"] == 2
+
+
+def test_review_preview_shows_judge_prompt_and_rule_notes(
+    client: TestClient, register: Any
+) -> None:
+    pid = _seed(client, register, with_illustrations=True)
+    data = _preview(client, pid, "review")
+    assert [c["key"] for c in data["calls"]] == ["judge"]
+    call = data["calls"][0]
+    assert call["role"] == "reviewer"
+    assert "资深中文编辑" in call["system"]
+    assert "文章标题：算力账本" in call["prompt"]
+    assert "核心角度：成本结构决定降价空间" in call["prompt"]
+    assert "正文：\n" in call["prompt"]
+    assert "正文一 [0]" in call["prompt"]
+    assert any("8 项确定性规则检查" in n for n in data["notes"])
+    assert any("分数仅作参考" in n for n in data["notes"])
+
+
+def test_review_preview_missing_article(client: TestClient) -> None:
+    p = create_project(client)
+    data = _preview(client, p["id"], "review")
+    assert data["ready"] is False
+    assert data["calls"] == []
+    assert any("缺少输入：待评正文" in w for w in data["warnings"])

@@ -4,17 +4,30 @@ import { readPreferences } from '../utils/preferences'
 import DegradedNote from './DegradedNote.vue'
 import { useStepJob } from '../composables/useStepJob'
 import { useProjectsStore } from '../stores/projects'
+import { useSkillStore } from '../stores/skill'
 import { useUiStore } from '../stores/ui'
 import type { IllustrationCandidate, IllustrationSection, Project } from '../types/project'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'layout'] }>()
 const projects = useProjectsStore()
+const skillStore = useSkillStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
 const preferences = readPreferences()
 const verify = ref(preferences.verify)
 const fallback = ref(preferences.fallback)
+watch(
+  [() => props.project.id, verify, fallback],
+  () => {
+    skillStore.setDraft(props.project.id, 'illustrate', {
+      verify: verify.value,
+      threshold: preferences.threshold,
+      fallback: fallback.value,
+    })
+  },
+  { immediate: true },
+)
 const queries = ref<Record<string, string>>({})
 watch(() => props.project.id, () => { queries.value = {} })
 const uploading = ref('')

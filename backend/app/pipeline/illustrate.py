@@ -26,6 +26,39 @@ VISION_SYSTEM = """你在为文章章节挑选配图。看图后判断它是否�
 
 WEIGHTS = {"semantic": 45, "subject": 25, "quality": 15, "source": 10, "time": 5}
 
+SEARCH_TERMS_SYSTEM = (
+    '根据正文提取主体、事件、时间及场景。仅输出 JSON {"zh":"中文检索词","en":"英文检索词"}。'
+    "企业动态找现场，产品找实拍，技术找架构图，数据找原始图表，竞争找对比图，展望找概念图。不要虚构事件。"
+)
+
+
+def build_search_terms_prompt(article: dict[str, Any], section: dict[str, Any]) -> str:
+    fallback = build_query(article, section)
+    return f"文章：{article.get('title')}\n正文：{section.get('markdown', '')[:2400]}\n画面建议：{fallback}"
+
+
+def build_vision_prompt(
+    article: dict[str, Any], section: dict[str, Any], candidate: dict[str, Any]
+) -> str:
+    return (
+        f"文章：{article.get('title')}\n"
+        f"章节：{section.get('heading')}\n"
+        f"期望画面：{section.get('imageHint') or '（未指定）'}\n"
+        f"正文：{(section.get('markdown') or '')[:2400]}\n"
+        f"来源：{candidate.get('pageUrl')} {candidate.get('pageTitle')} {candidate.get('pageDate')}\n"
+        "请判断这张图是否合适。"
+    )
+
+
+def build_generated_prompt(section: dict[str, Any], article: dict[str, Any]) -> str:
+    return (
+        "为一篇中文文章绘制章节配图，写实新闻摄影风格，画面干净专业，不要出现任何文字和水印。\n"
+        f"文章主题：{article.get('title')}\n"
+        f"本节主题：{section.get('heading')}\n"
+        f"正文依据：{(section.get('markdown') or '')[:1400]}\n"
+        f"画面内容：{section.get('imageHint') or section.get('heading')}"
+    )
+
 
 async def search_terms(article: dict, section: dict) -> list[str]:
     fallback = build_query(article, section)
@@ -34,10 +67,10 @@ async def search_terms(article: dict, section: dict) -> list[str]:
     try:
         plan, _ = await complete_json(
             "outline",
-            system='根据正文提取主体、事件、时间及场景。仅输出 JSON {"zh":"中文检索词","en":"英文检索词"}。企业动态找现场，产品找实拍，技术找架构图，数据找原始图表，竞争找对比图，展望找概念图。不要虚构事件。',
-            prompt=f"文章：{article.get('title')}\n正文：{section['markdown'][:2400]}\n画面建议：{fallback}",
+            system=SEARCH_TERMS_SYSTEM,
+            prompt=build_search_terms_prompt(article, section),
         )
-        terms = [plan.get('zh'), plan.get('en')]
+        terms = [plan.get("zh"), plan.get("en")]
         queries = [term.strip()[:160] for term in terms if isinstance(term, str) and term.strip()]
         return list(dict.fromkeys([*queries, fallback, f"{section.get('heading')} 官方图片"]))[:2]
     except Exception:
@@ -45,10 +78,16 @@ async def search_terms(article: dict, section: dict) -> list[str]:
 
 
 def cited_pages(section: dict, sources: list) -> list:
-    indexes = [int(value) for value in re.findall(r'\[(\d{1,3})\]', section.get('markdown') or '')]
-    indexes.extend(value for value in section.get('sourceIndexes') or [] if isinstance(value, int))
-    return [sources[index] for index in dict.fromkeys(indexes) if 0 <= index < len(sources)
-            and not sources[index].get('placeholder') and sources[index].get('url')][:3]
+    indexes = [int(value) for value in re.findall(r"\[(\d{1,3})\]", section.get("markdown") or "")]
+    indexes.extend(value for value in section.get("sourceIndexes") or [] if isinstance(value, int))
+    return [
+        sources[index]
+        for index in dict.fromkeys(indexes)
+        if 0 <= index < len(sources)
+        and not sources[index].get("placeholder")
+        and sources[index].get("url")
+    ][:3]
+
 
 _B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -91,35 +130,49 @@ async def run_illustrate(
     options: dict | None = None,
 ) -> dict[str, Any]:
     options = options or {}
-    threshold = max(70, min(100, int(options.get('threshold') or 85)))
+    threshold = max(70, min(100, int(options.get("threshold") or 85)))
     policy = _policy()
-    fallback = options.get('fallback', True) is True and policy.fallbackToGenerated is not False
-    target = options.get('sectionId')
-    generate = options.get('generate') is True
-    custom = str(options.get('query') or '').strip()[:160]
-    saved = {item['sectionId']: item for item in (previous or {}).get('sections', [])}
+    fallback = options.get("fallback", True) is True and policy.fallbackToGenerated is not False
+    target = options.get("sectionId")
+    generate = options.get("generate") is True
+    custom = str(options.get("query") or "").strip()[:160]
+    saved = {item["sectionId"]: item for item in (previous or {}).get("sections", [])}
     sections = article.get("sections") or []
-    if (target and target not in {item['id'] for item in sections}) or (generate and not target):
-        raise ValueError('请选择有效章节')
-    reserved = {item['imageUrl'] for key, old in saved.items()
-                for item in old.get('candidates', []) if item['id'] == old.get('chosenId')
-                and (old.get('locked') or (target and target != key) or item.get('kind') == 'uploaded')}
+    if (target and target not in {item["id"] for item in sections}) or (generate and not target):
+        raise ValueError("请选择有效章节")
+    reserved = {
+        item["imageUrl"]
+        for key, old in saved.items()
+        for item in old.get("candidates", [])
+        if item["id"] == old.get("chosenId")
+        and (old.get("locked") or (target and target != key) or item.get("kind") == "uploaded")
+    }
     results: list[dict[str, Any]] = []
     degraded = False
     notes: dict[str, None] = {}
 
     for i, sec in enumerate(sections):
-        old = saved.get(sec['id'], {})
-        if old.get('locked') or (target and target != sec['id']):
+        old = saved.get(sec["id"], {})
+        if old.get("locked") or (target and target != sec["id"]):
             if old:
                 results.append(old)
             continue
-        uploads = [item for item in old.get('candidates', []) if item.get('kind') == 'uploaded']
+        uploads = [item for item in old.get("candidates", []) if item.get("kind") == "uploaded"]
         if generate:
-            image = await make_illustration({**sec, 'imageHint': custom or sec.get('imageHint')}, article, i)
-            results.append({**old, 'sectionId': sec['id'], 'heading': sec['heading'],
-                            'query': custom or old.get('query', ''), 'chosenId': image['id'],
-                            'candidates': [image, *old.get('candidates', [])], 'error': ''})
+            image = await make_illustration(
+                {**sec, "imageHint": custom or sec.get("imageHint")}, article, i
+            )
+            results.append(
+                {
+                    **old,
+                    "sectionId": sec["id"],
+                    "heading": sec["heading"],
+                    "query": custom or old.get("query", ""),
+                    "chosenId": image["id"],
+                    "candidates": [image, *old.get("candidates", [])],
+                    "error": "",
+                }
+            )
             continue
         await report(
             on_progress,
@@ -140,40 +193,63 @@ async def run_illustrate(
         for term in terms:
             queries.append(term)
             try:
-                res = await search(term, limit=6, intent='image')
+                res = await search(term, limit=6, intent="image")
             except Exception:
-                res = {'degraded': True, 'note': '部分检索失败'}
-            degraded |= bool(res.get('degraded'))
-            if res.get('note'):
-                notes.setdefault(str(res['note']), None)
-            pages.extend(hit for hit in res.get('hits', []) if not hit.get('placeholder'))
-            unique = {page['url']: page for page in pages if page.get('url') and page['url'] not in visited}
+                res = {"degraded": True, "note": "部分检索失败"}
+            degraded |= bool(res.get("degraded"))
+            if res.get("note"):
+                notes.setdefault(str(res["note"]), None)
+            pages.extend(hit for hit in res.get("hits", []) if not hit.get("placeholder"))
+            unique = {
+                page["url"]: page
+                for page in pages
+                if page.get("url") and page["url"] not in visited
+            }
             batch = list(unique.values())[:5]
-            visited.update(page['url'] for page in batch)
+            visited.update(page["url"] for page in batch)
             pages = []
-            fresh = [item for item in await collect_from_pages(batch, sec) if item['imageUrl'] not in seen] if batch else []
-            seen.update(item['imageUrl'] for item in fresh)
+            fresh = (
+                [
+                    item
+                    for item in await collect_from_pages(batch, sec)
+                    if item["imageUrl"] not in seen
+                ]
+                if batch
+                else []
+            )
+            seen.update(item["imageUrl"] for item in fresh)
             if verify and fresh:
-                await report(on_progress, {'stage': 'verify', 'index': i, 'message': f'正在审核第 {i+1} 节的 {len(fresh)} 张图片…'})
+                await report(
+                    on_progress,
+                    {
+                        "stage": "verify",
+                        "index": i,
+                        "message": f"正在审核第 {i + 1} 节的 {len(fresh)} 张图片…",
+                    },
+                )
                 fresh = await vision_rank(fresh, sec, article)
             candidates.extend(fresh)
-            candidates.sort(key=lambda item: (item.get('visionFit', -1), item['score']), reverse=True)
-            if candidates and (not verify or candidates[0].get('visionFit', -1) >= (threshold if fallback else 70)):
+            candidates.sort(
+                key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True
+            )
+            if candidates and (
+                not verify or candidates[0].get("visionFit", -1) >= (threshold if fallback else 70)
+            ):
                 break
-        candidates = candidates[:policy.candidatesPerSection or 6]
-        chosen = next((item for item in candidates if item.get('visionFit', -1) >= threshold), None)
+        candidates = candidates[: policy.candidatesPerSection or 6]
+        chosen = next((item for item in candidates if item.get("visionFit", -1) >= threshold), None)
         if chosen:
-            reserved.add(chosen['imageUrl'])
+            reserved.add(chosen["imageUrl"])
         generated: dict[str, Any] | None = None
 
-        uploaded = next((item for item in uploads if item['id'] == old.get('chosenId')), None)
+        uploaded = next((item for item in uploads if item["id"] == old.get("chosenId")), None)
         if fallback and not chosen and not uploaded and (verify or not candidates):
             await report(
                 on_progress,
                 {"stage": "generate", "index": i, "message": "未找到合适原图，正在生成示意图…"},
             )
             try:
-                context = {**sec, 'imageHint': custom} if custom else sec
+                context = {**sec, "imageHint": custom} if custom else sec
                 generated = await make_illustration(context, article, i)
             except Exception as e:  # noqa: BLE001
                 generated = {"error": str(e) or type(e).__name__}
@@ -181,25 +257,32 @@ async def run_illustrate(
                 chosen = generated
                 candidates.insert(0, generated)
 
-        if target and not candidates and old.get('candidates'):
-            reason = (generated or {}).get('error') or '未找到新图'
-            results.append({**old, 'error': f'{reason}，已保留原候选'})
+        if target and not candidates and old.get("candidates"):
+            reason = (generated or {}).get("error") or "未找到新图"
+            results.append({**old, "error": f"{reason}，已保留原候选"})
             continue
         candidates = uploads + candidates
         if not target:
             chosen = uploaded or chosen
-        elif not chosen and old.get('chosenId'):
-            chosen = next((item for item in old['candidates'] if item['id'] == old['chosenId']), None)
-            if chosen and not any(item['id'] == chosen['id'] for item in candidates):
+        elif not chosen and old.get("chosenId"):
+            chosen = next(
+                (item for item in old["candidates"] if item["id"] == old["chosenId"]), None
+            )
+            if chosen and not any(item["id"] == chosen["id"] for item in candidates):
                 candidates.append(chosen)
         results.append(
             {
                 "sectionId": sec.get("id"),
                 "heading": sec.get("heading"),
-                "query": ' / '.join(queries),
+                "query": " / ".join(queries),
                 "chosenId": chosen.get("id") if chosen else None,
                 "candidates": candidates,
-                "error": "" if chosen else ((generated or {}).get("error") or ('请手动确认候选图' if candidates else '未找到可用配图')),
+                "error": ""
+                if chosen
+                else (
+                    (generated or {}).get("error")
+                    or ("请手动确认候选图" if candidates else "未找到可用配图")
+                ),
             }
         )
 
@@ -356,14 +439,7 @@ async def _vision_one(
         comp = await complete(
             "vision",
             system=VISION_SYSTEM,
-            prompt=(
-                f"文章：{article.get('title')}\n"
-                f"章节：{section.get('heading')}\n"
-                f"期望画面：{section.get('imageHint') or '（未指定）'}\n"
-                f"正文：{(section.get('markdown') or '')[:2400]}\n"
-                f"来源：{c.get('pageUrl')} {c.get('pageTitle')} {c.get('pageDate')}\n"
-                "请判断这张图是否合适。"
-            ),
+            prompt=build_vision_prompt(article, section, c),
             images=[c["imageUrl"]],
         )
         m = re.search(r"\{.*\}", comp.text or "", re.DOTALL)
@@ -375,10 +451,10 @@ async def _vision_one(
             if not all(0 <= value <= 100 for value in scores.values()):
                 return c
             fit = round(sum(scores[key] * weight for key, weight in WEIGHTS.items()) / 100)
-            if min(scores['semantic'], scores['subject']) < 50:
+            if min(scores["semantic"], scores["subject"]) < 50:
                 fit = min(fit, 49)
         else:
-            fit = float(v['fit'])
+            fit = float(v["fit"])
         if not 0 <= fit <= 100:
             return c
         return {
@@ -396,8 +472,12 @@ async def vision_rank(
 ) -> list[dict[str, Any]]:
     merged = []
     for start in range(0, len(candidates), 3):
-        merged.extend(await asyncio.gather(*(_vision_one(item, section, article) for item in candidates[start:start + 3])))
-    merged.sort(key=lambda item: (item.get('visionFit', -1), item['score']), reverse=True)
+        merged.extend(
+            await asyncio.gather(
+                *(_vision_one(item, section, article) for item in candidates[start : start + 3])
+            )
+        )
+    merged.sort(key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True)
     return merged
 
 
@@ -407,13 +487,7 @@ async def vision_rank(
 async def make_illustration(
     section: dict[str, Any], article: dict[str, Any], index: int
 ) -> dict[str, Any]:
-    prompt = (
-        "为一篇中文文章绘制章节配图，写实新闻摄影风格，画面干净专业，不要出现任何文字和水印。\n"
-        f"文章主题：{article.get('title')}\n"
-        f"本节主题：{section.get('heading')}\n"
-        f"正文依据：{(section.get('markdown') or '')[:1400]}\n"
-        f"画面内容：{section.get('imageHint') or section.get('heading')}"
-    )
+    prompt = build_generated_prompt(section, article)
 
     img = await generate_image(prompt=prompt, size="1600x900")
     ts = int(time.time() * 1000)

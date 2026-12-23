@@ -60,5 +60,7 @@ venv = ".venv"
 [tool.ruff.lint.per-file-ignores]
 # 提示词与 HTML/CSS 模板需与旧版逐字一致（黄金基准），不折行
 "app/pipeline/*.py" = ["E501"]
+# Skill 描述、字段说明与提示词模板保持整行可读
+"app/skills/*.py" = ["E501"]
 "app/providers/search.py" = ["E501"]
 "tests/*" = ["E501"]

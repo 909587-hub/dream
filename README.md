@@ -192,6 +192,7 @@ frontend/
   playwright.config.ts
 data/                       运行时数据：app.db + assets/（gitignore）
 docs/architecture.md        技术框架与阶段说明
+docs/topic-selection-plan.md 选题系统开发方案（下一步实施）
 Dockerfile                  多阶段镜像：Node 构建前端 → Python 运行后端
 docker-compose.yml          单容器编排（127.0.0.1:8001，挂载 data/ 与 config/models.json）
 .github/workflows/ci.yml    后端 / 前端 / 镜像构建三组 CI 任务

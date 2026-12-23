@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ProgressBox from '../components/ProgressBox.vue'
+import SkillPanel from '../components/SkillPanel.vue'
 import StepContent from '../components/StepContent.vue'
 import StepCover from '../components/StepCover.vue'
 import StepIllustrate from '../components/StepIllustrate.vue'
@@ -154,6 +155,7 @@ async function remove(): Promise<void> {
 
     <div class="panel step-workspace">
       <ProgressBox :project-id="project.id" />
+      <SkillPanel :project="project" :step="currentStep" />
       <StepTopic v-if="currentStep === 'topic'" :key="project.id" :project="project" @go="goStep" />
       <StepResearch
         v-else-if="currentStep === 'research'"

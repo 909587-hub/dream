@@ -173,7 +173,7 @@ def run_layout(
             html_parts.append(fig_html)
 
     if show_contents and len(contents) > 1:
-        html_parts.insert(contents_at, f'<nav>📌 本文看点{"".join(contents)}</nav>')
+        html_parts.insert(contents_at, f"<nav>📌 本文看点{''.join(contents)}</nav>")
     if qinglan and not show_follow:
         html_parts.append('<p class="end">END</p>')
 
@@ -231,8 +231,11 @@ def run_layout(
 
 
 def collect_used_indexes(article: dict[str, Any], total: int) -> list[int]:
-    used = {int(index) for index in re.findall(r"\[(\d{1,3})\]", article.get("intro") or "")
-            if int(index) < total}
+    used = {
+        int(index)
+        for index in re.findall(r"\[(\d{1,3})\]", article.get("intro") or "")
+        if int(index) < total
+    }
     for s in article.get("sections") or []:
         for n in s.get("sourceIndexes") or []:
             if isinstance(n, (int, float)) and 0 <= n < total:

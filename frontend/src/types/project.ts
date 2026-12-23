@@ -296,3 +296,97 @@ export interface StepJobResponse {
   job_id: string
   job: JobInfo
 }
+
+/* ---------- Skill 清单与提交预览 ---------- */
+
+export interface SkillOutputField {
+  key: string
+  label?: string
+  type?: string
+  description?: string
+}
+
+export interface SkillModelRef {
+  role: string
+  purpose: string
+}
+
+export interface SkillManifest {
+  key: string
+  name: string
+  version: string
+  description: string
+  step: string
+  runnable: boolean
+  requires: string[]
+  models: SkillModelRef[]
+  outputs: SkillOutputField[]
+}
+
+export interface SkillInput {
+  key: string
+  label: string
+  source: string
+  required: boolean
+  present: boolean
+  value: unknown
+  summary: string
+  note: string
+}
+
+export interface SkillSearchChainItem {
+  key: string
+  label: string
+}
+
+export interface SkillCall {
+  key: string
+  label: string
+  kind: 'llm' | 'vision' | 'image' | 'search'
+  role?: string
+  roleLabel?: string
+  provider?: string
+  model?: string
+  api?: string
+  temperature?: number | null
+  maxOutputTokens?: number | null
+  size?: string | null
+  ready?: boolean
+  reason?: string
+  system?: string
+  prompt?: string
+  outputFormat?: string
+  outputFields?: SkillOutputField[]
+  note?: string
+  chain?: SkillSearchChainItem[]
+  query?: string
+  limit?: number
+  intent?: string
+}
+
+export interface SkillPreview {
+  skill: Pick<SkillManifest, 'key' | 'name' | 'version' | 'description' | 'step' | 'runnable'>
+  ready: boolean
+  inputs: SkillInput[]
+  calls: SkillCall[]
+  outputs: SkillOutputField[]
+  warnings: string[]
+  params: Record<string, unknown>
+  notes: string[]
+}
+
+export interface SkillRun {
+  id: number
+  jobId: string
+  projectId: string
+  skill: string
+  skillVersion: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  params: Record<string, unknown>
+  snapshot: SkillPreview
+  artifactVersion: number | null
+  error: string | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
+}
