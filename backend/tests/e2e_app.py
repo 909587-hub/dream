@@ -26,7 +26,6 @@ from app.pipeline import cover as cover_pipeline  # noqa: E402
 from app.pipeline import illustrate as illustrate_pipeline  # noqa: E402
 from app.pipeline import outline as outline_pipeline  # noqa: E402
 from app.pipeline import research as research_pipeline  # noqa: E402
-from app.pipeline import review as review_pipeline  # noqa: E402
 from app.pipeline import topics as topics_pipeline  # noqa: E402
 from app.pipeline.common import noop, report  # noqa: E402
 from app.services.models_admin import ModelAdmin  # noqa: E402
@@ -79,6 +78,7 @@ async def fake_preview_brief(topic: str, notes: str) -> dict[str, str]:
         "question": "这一轮降价，降掉的到底是哪部分成本",
         "thesis": "价格战比的是每 token 的综合成本，不是芯片单价",
         "audience": "泛科技读者",
+        "counter": "也有人认为租赁价格会继续下行",
         "avoid": "堆砌参数对比",
         "takeaway": notes or "看懂算力成本由哪几块构成",
     }
@@ -262,10 +262,11 @@ async def fake_illustrate(
     verify: bool = False,
     *,
     sources: list[Any] | None = None,
+    images: list[Any] | None = None,
     previous: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    del outline, sources, previous, options
+    del outline, sources, images, previous, options
     sections = article.get("sections") or []
     results: list[dict[str, Any]] = []
     for i, sec in enumerate(sections):
@@ -348,7 +349,10 @@ async def fake_cover(
     illustrations: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
     on_progress: Any = noop,
+    *,
+    research: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    del research
     options = options or {}
     count = min(max(int(options.get("count") or 2), 1), 4)
     style = str(options.get("style") or "editorial")
@@ -402,56 +406,6 @@ async def fake_cover(
         "variants": variants,
         "chosenId": None,
         "error": "",
-    }
-
-
-# ---------- 正文评审（参考） ----------
-
-
-async def fake_review(
-    article: dict[str, Any],
-    outline: dict[str, Any] | None = None,
-    research: dict[str, Any] | None = None,
-    on_progress: Any = noop,
-) -> dict[str, Any]:
-    await report(on_progress, {"stage": "rules", "message": "正在做规则检查…"})
-    rules = review_pipeline.run_rule_checks(article, outline=outline, research=research)
-    await report(on_progress, {"stage": "judge", "message": "正在调用评审模型 e2e-reviewer 打分…"})
-    await asyncio.sleep(0.15)
-    await report(on_progress, {"stage": "judge", "message": "评审完成"})
-    return {
-        "generatedAt": "2026-12-21T00:00:00.000Z",
-        "words": rules["words"],
-        "model": {"role": "reviewer", "provider": "ark", "model": "e2e-reviewer"},
-        "rules": rules,
-        "judge": {
-            "overall": 4,
-            "dimensions": [
-                {
-                    "key": "naturalness",
-                    "label": "自然度/人味",
-                    "score": 4,
-                    "reason": "读起来像人写的",
-                },
-                {
-                    "key": "substance",
-                    "label": "信息量与具体性",
-                    "score": 3,
-                    "reason": "还可以再多一点数据",
-                },
-            ],
-            "strengths": ["开头切题", "引用标注清楚"],
-            "issues": [
-                {
-                    "quote": "这是第二段正文",
-                    "problem": "这一段的论据比较空泛",
-                    "suggestion": "补一个具体数字",
-                }
-            ],
-            "summary": "整体及格，结构清楚，可以再补充细节。",
-        },
-        "judgeError": "",
-        "note": review_pipeline.REVIEW_NOTE,
     }
 
 
@@ -620,7 +574,6 @@ def _isolated_model_admin() -> ModelAdmin:
     raw.setdefault("roles", {}).setdefault("research", {}).update(
         {"provider": "ark", "model": "doubao-seed-2-1-pro-260915"}
     )
-    raw["roles"].setdefault("reviewer", {})["provider"] = "ark"
     config.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
     return ModelAdmin(config, tmp / ".env")
 
@@ -633,7 +586,6 @@ outline_pipeline.run_outline = fake_outline
 content_pipeline.run_content = fake_content
 illustrate_pipeline.run_illustrate = fake_illustrate
 cover_pipeline.run_cover = fake_cover
-review_pipeline.run_review = fake_review
 topics_pipeline.run_topic_suggest = fake_topic_suggest
 ModelAdmin.test_provider = fake_test_provider  # type: ignore[method-assign]
 

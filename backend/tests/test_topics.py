@@ -543,3 +543,287 @@ def test_topics_api_rate_limited(
     assert res.json()["error"]["code"] == "rate_limited"
     # 404 的情况也保持 JSON 格式
     assert json.loads(res.text)["error"]["code"] == "rate_limited"
+
+
+async def test_topic_suggest_exclude_avoids_shown_topics(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_search = FakeSearch([_ok([_hit("新闻一", "https://a.test/1")]), _ok([]), _ok([])])
+    captured: dict[str, Any] = {}
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        captured["prompt"] = prompt
+        return (
+            {
+                "topics": [
+                    {"title": "上一轮的选题"},
+                    {"title": "全新的选题"},
+                ]
+            },
+            None,
+        )
+
+    monkeypatch.setattr(topics_pipeline.search_provider, "search", fake_search)
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+
+    out = await topics_pipeline.run_topic_suggest("人工智能", exclude=["上一轮的选题"])
+    assert "上一轮的选题" in captured["prompt"]
+    assert "需要避开" in captured["prompt"]
+    assert [t["title"] for t in out["topics"]] == ["全新的选题"]
+    assert out["stats"]["filteredExcluded"] == 1
+    # 默认无 exclude 时 prompt 里是「无」
+    await topics_pipeline.run_topic_suggest("人工智能")
+    assert "本轮需要避开的已展示选题" in captured["prompt"]
+
+
+def test_topics_api_passes_exclude(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    async def fake_run(*, industry: str, **kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return {"industry": industry, "topics": [], "sources": [], "degraded": True, "note": ""}
+
+    monkeypatch.setattr(topics_pipeline, "run_topic_suggest", fake_run)
+    res = client.post(
+        "/api/topics/suggest",
+        json={"industry": "人工智能", "exclude": ["旧选题", "另一个"]},
+    )
+    assert res.status_code == 200, res.text
+    assert seen["exclude"] == ["旧选题", "另一个"]
+
+
+def test_topic_history_stats_api(client: TestClient) -> None:
+    res = client.get("/api/topics/history-stats")
+    assert res.status_code == 200
+    assert res.json()["stats"] == {
+        "totalProjects": 0,
+        "withMeta": 0,
+        "avgScore": None,
+        "byFramework": [],
+        "byType": [],
+        "topKeywords": [],
+    }
+
+    projects = [
+        (
+            "AI 编程工具横评",
+            {
+                "topicMeta": {
+                    "keywords": ["AI", "编程"],
+                    "type": "hot",
+                    "framework": "对比型",
+                    "score": 8.3,
+                }
+            },
+        ),
+        (
+            "效率工具清单",
+            {
+                "topicMeta": {
+                    "keywords": ["AI"],
+                    "type": "evergreen",
+                    "framework": "清单型",
+                    "score": 7.1,
+                }
+            },
+        ),
+        ("没有元信息的老项目", {}),
+    ]
+    for topic, requirements in projects:
+        created = client.post("/api/projects", json={"topic": topic, "requirements": requirements})
+        assert created.status_code == 200, created.text
+
+    stats = client.get("/api/topics/history-stats").json()["stats"]
+    assert stats["totalProjects"] == 3
+    assert stats["withMeta"] == 2
+    assert stats["avgScore"] == 7.7
+    assert stats["byFramework"] == [
+        {"framework": "对比型", "count": 1, "avgScore": 8.3},
+        {"framework": "清单型", "count": 1, "avgScore": 7.1},
+    ]
+    assert stats["byType"] == [
+        {"type": "evergreen", "count": 1, "avgScore": 7.1},
+        {"type": "hot", "count": 1, "avgScore": 8.3},
+    ]
+    assert stats["topKeywords"] == [
+        {"keyword": "AI", "count": 2},
+        {"keyword": "编程", "count": 1},
+    ]
+
+
+# ---------- 组合多个选题 / 系列策划 ----------
+
+_PLAN_TOPICS = [
+    {"title": "选题甲", "angle": "角度甲", "reason": "理由甲", "keywords": ["甲"]},
+    {"title": "选题乙", "angle": "角度乙", "reason": "理由乙", "keywords": ["乙", "甲"]},
+]
+
+
+async def test_topic_plan_combine(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        captured.update({"role": role, "system": system, "prompt": prompt})
+        return (
+            {
+                "title": " 合并后的标题 ",
+                "angle": "合并角度",
+                "angles": ["合并角度", "备选"],
+                "reason": "合并理由",
+                "keywords": ["合并词"],
+                "framework": "对比型",
+                "clickPotential": "高",
+                "workload": "低",
+                "outlinePreview": ["要点一"],
+            },
+            None,
+        )
+
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+    res = await topics_pipeline.run_topic_plan(
+        _PLAN_TOPICS, mode="combine", profile=TopicProfile(directions=["AI"]), industry="人工智能"
+    )
+    assert res["mode"] == "combine"
+    assert res["degraded"] is False
+    assert res["series"] == []
+    topic = res["topic"]
+    assert topic["title"] == "合并后的标题"
+    assert topic["framework"] == "对比型"
+    assert topic["sourceTopics"] == ["选题甲", "选题乙"]
+    assert captured["role"] == "outline"
+    assert "选题甲" in captured["prompt"] and "选题乙" in captured["prompt"]
+    assert "关注领域：AI" in captured["prompt"]
+
+
+async def test_topic_plan_combine_falls_back_on_llm_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        raise RuntimeError("模型挂了")
+
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", boom)
+    res = await topics_pipeline.run_topic_plan(_PLAN_TOPICS, mode="combine")
+    assert res["degraded"] is True
+    assert "模型挂了" in res["note"]
+    topic = res["topic"]
+    assert "选题甲" in topic["title"] and "选题乙" in topic["title"]
+    assert topic["keywords"] == ["甲", "乙"]
+    assert topic["outlinePreview"] == ["选题甲", "选题乙"]
+
+
+async def test_topic_plan_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        captured["prompt"] = prompt
+        return (
+            {
+                "series": [
+                    {"title": "第一篇", "angle": "入门", "keywords": ["基础"]},
+                    {"title": "", "angle": "空标题应被丢弃"},
+                    {"title": "第二篇", "angle": "进阶"},
+                    {"title": "第三篇", "angle": "多余应被截断"},
+                ]
+            },
+            None,
+        )
+
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+    res = await topics_pipeline.run_topic_plan(_PLAN_TOPICS, mode="series", parts=2)
+    assert res["mode"] == "series"
+    assert res["topic"] is None
+    assert [p["title"] for p in res["series"]] == ["第一篇", "第二篇"]
+    assert [p["index"] for p in res["series"]] == [1, 2]
+    assert "需要拆成的篇数：2" in captured["prompt"]
+
+
+async def test_topic_plan_series_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        return ({"series": []}, None)
+
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+    res = await topics_pipeline.run_topic_plan(_PLAN_TOPICS, mode="series")
+    assert res["degraded"] is True
+    assert [p["title"] for p in res["series"]] == ["选题甲", "选题乙"]
+    assert res["series"][0]["angle"] == "角度甲"
+
+
+async def test_topic_plan_validates_input() -> None:
+    with pytest.raises(ValueError, match="至少选择"):
+        await topics_pipeline.run_topic_plan([{"title": "只有一个"}])
+    with pytest.raises(ValueError, match="不支持"):
+        await topics_pipeline.run_topic_plan(_PLAN_TOPICS, mode="weird")
+
+
+def test_topic_plan_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_plan(topics: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+        return {
+            "mode": kwargs["mode"],
+            "topic": {"title": "合并标题"} if kwargs["mode"] == "combine" else None,
+            "series": [] if kwargs["mode"] == "combine" else [{"index": 1, "title": "第一篇"}],
+            "degraded": False,
+            "note": "",
+            "generatedAt": "2026-12-23T00:00:00.000Z",
+            "received": len(topics),
+            "parts": kwargs.get("parts"),
+        }
+
+    monkeypatch.setattr(topics_pipeline, "run_topic_plan", fake_plan)
+    r = client.post(
+        "/api/topics/plan",
+        json={"topics": _PLAN_TOPICS, "mode": "combine", "industry": "人工智能"},
+    )
+    assert r.status_code == 200
+    assert r.json()["topic"]["title"] == "合并标题"
+    assert r.json()["received"] == 2
+
+    r = client.post("/api/topics/plan", json={"topics": _PLAN_TOPICS, "mode": "series", "parts": 3})
+    assert r.status_code == 200
+    assert r.json()["series"][0]["title"] == "第一篇"
+    assert r.json()["parts"] == 3
+
+
+def test_topic_plan_api_rejects_invalid_input(client: TestClient) -> None:
+    r = client.post("/api/topics/plan", json={"topics": [{"title": "只有一个"}], "mode": "combine"})
+    assert r.status_code == 400
+    assert "至少选择" in r.json()["error"]["message"]
+    r = client.post("/api/topics/plan", json={"topics": _PLAN_TOPICS, "mode": "weird"})
+    assert r.status_code == 400
+
+
+async def test_topic_suggest_prompt_includes_history_stats(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_search = FakeSearch([_ok([_hit("新闻一", "https://a.test/1")]), _ok([]), _ok([])])
+    captured: dict[str, Any] = {}
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        captured["prompt"] = prompt
+        return ({"topics": [{"title": "新选题"}]}, None)
+
+    monkeypatch.setattr(topics_pipeline.search_provider, "search", fake_search)
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+    stats = {
+        "totalProjects": 3,
+        "withMeta": 2,
+        "avgScore": 4.2,
+        "byFramework": [{"framework": "对比型", "count": 2, "avgScore": 4.5}],
+        "byType": [],
+        "topKeywords": [{"keyword": "算力", "count": 2}],
+    }
+    await topics_pipeline.run_topic_suggest("人工智能", history_stats=stats)
+    assert "历史选题表现" in captured["prompt"]
+    assert "对比型×2" in captured["prompt"]
+    assert "高频关键词：算力" in captured["prompt"]
+    # 无历史统计时仍给出提示行
+    await topics_pipeline.run_topic_suggest("人工智能")
+    assert "历史选题表现" in captured["prompt"]
+
+
+def test_topics_api_passes_history_stats(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    async def fake_run(*, industry: str, **kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return {"industry": industry, "topics": [], "sources": [], "degraded": True, "note": ""}
+
+    monkeypatch.setattr(topics_pipeline, "run_topic_suggest", fake_run)
+    res = client.post("/api/topics/suggest", json={"industry": "人工智能"})
+    assert res.status_code == 200, res.text
+    assert seen["history_stats"]["totalProjects"] == 0

@@ -24,7 +24,7 @@ dream/
 │   │   ├── errors.py             统一错误类型与错误响应
 │   │   ├── api/                  routers：health, projects, jobs, pipeline, usage, models, topics, skills（限流依赖在 api/deps.py）
 │   │   ├── services/             业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status / models_admin / skill_runs
-│   │   ├── pipeline/             七步流水线 research / outline / content / illustrate / layout / cover + review / topics + handlers
+│   │   ├── pipeline/             七步流水线 research / outline / content / illustrate / layout / cover + topics + handlers
 │   │   ├── skills/               每步一个 Skill（MANIFEST + 提交预览）；只拼装输入/提示词，不调模型
 │   │   ├── providers/            llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
 │   │   └── workers/              asyncio 任务 runner、handler 注册表、context / errors
@@ -118,7 +118,7 @@ dream/
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `projects` | id, topic, notes, requirements(JSON), created_at, updated_at | 项目主表 |
-| `artifacts` | id, project_id, step, version, data(JSON), created_at | 每步产物，保留历史版本；上游重做时在事务内删除/失效下游；`review` 也作为产物步存储（不占步骤条，重做 research / outline / content 时清除） |
+| `artifacts` | id, project_id, step, version, data(JSON), created_at | 每步产物，保留历史版本；上游重做时在事务内删除/失效下游 |
 | `jobs` | id, project_id, step, status, params(JSON), attempts, error, created_at, started_at, finished_at | 状态：queued / running / succeeded / failed / canceled |
 | `skill_runs` | id, job_id(唯一), project_id, skill, skill_version, status, params(JSON), snapshot(JSON), artifact_version, error, created_at / started_at / finished_at | 每个 job 实际提交给模型的输入、提示词、角色模型、参数与产物版本快照；`snapshot` 结构与 Skill 预览一致 |
 | `job_events` | job_id, seq, event, payload(JSON), created_at | SSE 重放与审计 |
@@ -161,8 +161,8 @@ dream/
 | 3 前端 | 七步工作台组件化：选题、资料、大纲编辑、正文、配图换图、排版预览、封面选择、导出 | Playwright 走通主流程 | ✅ 完成 |
 | 4 加固交付 | SSRF、限流、结构化日志、usage 统计、Dockerfile/compose、CI | 单容器启动；CI 全绿 | ✅ 完成 |
 
-> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover / review 六个任务 handler；layout 是纯函数，走同步接口，选题步骤走 `brief/preview` 同步接口、不是 job（确认后把创作方向存回 `projects.requirements`）。
-> 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；重做 research / outline / content 会清掉旧 `review` 产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
+> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover / layout / topics 对应的任务 handler；layout 是纯函数，走同步接口，选题步骤走 `brief/preview` 同步接口、不是 job（确认后把创作方向存回 `projects.requirements`）。
+> 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
 > 缺上游产物时启动步骤返回 400（"请先生成大纲" / "请先生成正文"）。抓图前做 SSRF 校验（仅 http(s)、DNS 结果须为公网地址、重定向逐跳校验、限制响应体大小）。
 > 黄金基准：`backend/tests/golden/golden.json` 由迁移前的 Node 实现生成（该实现已从仓库删除，见 git 历史 `380a1ab`），排版 / 大纲归一化 / 字数 / 图片尺寸逐字对比。
 
@@ -171,15 +171,15 @@ dream/
 > 大纲编辑在本地副本上进行（`JSON` 深拷贝，避免 `structuredClone` 无法克隆 Vue 响应式代理），保存后回写项目。
 > E2E：`frontend/playwright.config.ts` 启动 `frontend/e2e/server.sh`（临时 `DATA_DIR`、端口 8011、`backend/tests/e2e_app.py`），后者复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把会调用外部模型与搜索的流水线函数换成确定性假数据；E2E 用冻结的 `backend/tests/fixtures/models.json`（`CONFIG_PATH` 覆盖仓库配置，真实 Key 在启动时被替换成假值）；`e2e/workbench.spec.ts` 覆盖新建校验、选题确认、七步主流程（含改大纲、换图、换主题、选封面、导出 HTML/MD、预览、刷新持久化、删除）、取消运行中任务与失败提示。Vitest 用例只跑 `src/**/*.{test,spec}.ts`，不跑 `e2e/`。
 
-> 选题与 Skill 说明：**选题**是第 0 步，`StepTopic.vue` 先调 `POST /api/projects/{id}/brief/preview`（`outline` 角色给出体裁/主题/切入点/读者/要点/避坑等创作方向），用户确认后写入 `requirements.brief`，没确认之前后续步骤在前端锁定；确认过的方向由 `handle_research` 以 `confirmed=` 传给 `run_research`。每一步都是带版本的 **Skill**（`app/skills/`：`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover` / `review`，每个目录有 `MANIFEST` 和 `preview()`，复用 `pipeline/` 里的提示词拼装、不调模型）；任务 runner 在每次提交时把输入、提示词、角色模型与参数快照写入 `skill_runs` 表，界面「查看详情」即读 `skill-runs` 与 `preview` 接口。
+> 选题与 Skill 说明：**选题**是第 0 步，`StepTopic.vue` 先调 `POST /api/projects/{id}/brief/preview`（`outline` 角色给出体裁/主题/切入点/读者/要点/避坑等创作方向），用户确认后写入 `requirements.brief`，没确认之前后续步骤在前端锁定；确认过的方向由 `handle_research` 以 `confirmed=` 传给 `run_research`。每一步都是带版本的 **Skill**（`app/skills/`：`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover`，每个目录有 `MANIFEST` 和 `preview()`，复用 `pipeline/` 里的提示词拼装、不调模型）；任务 runner 在每次提交时把输入、提示词、角色模型与参数快照写入 `skill_runs` 表，界面「查看详情」即读 `skill-runs` 与 `preview` 接口。
 > 阶段 4 说明：结构化日志用标准库 `logging` + JSON formatter，每条带 `requestId`（请求中间件读 `X-Request-ID` 或生成，并回写响应头）；任务 runner 记录开始/结束/失败日志（jobId、projectId、step、durationMs）。
 > 用量统计：provider 层（`providers/llm.py` 的三种协议与 `providers/image.py`）在每次成功调用后通过 `app/services/usage.py` 的上下文收集器上报 role / provider / model / input_tokens / output_tokens，worker 在任务收尾（成功、失败、取消、重试前）统一写入 `usage` 表；`GET /api/projects/{id}/usage` 返回按角色汇总。
 > 限流：`app/services/rate_limit.py` 的进程内滑动窗口限流，挂在步骤任务创建接口上（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限 429 `rate_limited`。
 > 交付：根目录 `Dockerfile`（Node 22 构建前端 → Python 3.12-slim 运行，依赖从 `backend/requirements.lock` 安装）、`docker-compose.yml`（`127.0.0.1:8001`、`./data` 卷、`config/models.json` 只读挂载）、`.github/workflows/ci.yml`（后端 lint/typecheck/pytest、前端 typecheck/vitest/e2e、docker build）。
 > 未做/保持现状：`usage` 的 `cost_usd` 暂记 0（单价随厂商变动，未内置价目表）；限流是单进程内存实现，多 worker 时需换成共享存储；真实模型链路仍需在有 API Key 的环境实测（当前环境已验证方舟连通性与 `web_search` 真实检索可用，七步全链路尚待完整跑通一轮）。
 > 清理：旧版 Node 实现（`server/`、`web/`、根目录 `package.json`）已删除，仓库只保留 FastAPI + Vue 一套代码；需要对照迁移前实现时见 git 历史 `380a1ab`。
-> 旧版功能回迁：原 Node 版在 `dccf3d0` 里有的「模型管理、正文评审、选题推荐」已 1:1 移植到 FastAPI + Vue —— 后端 `services/models_admin.py` + `api/models.py`、`pipeline/review.py`（`review` job 步骤，8 项规则检查 + `reviewer` 角色独立打分）、`pipeline/topics.py` + `api/topics.py`；前端 `components/ModelAdminPanel.vue`（设置页）、`StepContent.vue` 的评审卡片、`HomeView.vue` 的选题推荐（`ui.openNewTopic(prefill)` 带入新建弹窗）。`config/models.json` 与 `.env` 的读写路径可通过 `app.state.model_admin` 注入，测试与 E2E 都使用临时副本，不触碰仓库文件。
-> E2E 补充：`e2e/workbench.spec.ts` 还覆盖首页选题推荐与预填新建、正文步骤的评审卡片（打分/维度/问题/规则检查）、设置页模型管理（切角色模型并刷新侧栏、测试连接并缓存模型候选、校验并增删供应商）。`backend/tests/e2e_app.py` 对模型管理使用临时 `ModelAdmin` 副本，假 `test_provider` 不触网。
+> 旧版功能回迁：原 Node 版在 `dccf3d0` 里有的「模型管理、选题推荐」已 1:1 移植到 FastAPI + Vue —— 后端 `services/models_admin.py` + `api/models.py`、`pipeline/topics.py` + `api/topics.py`；前端 `components/ModelAdminPanel.vue`（设置页）、`HomeView.vue` 的选题推荐（`ui.openNewTopic(prefill)` 带入新建弹窗）。`config/models.json` 与 `.env` 的读写路径可通过 `app.state.model_admin` 注入，测试与 E2E 都使用临时副本，不触碰仓库文件。
+> E2E 补充：`e2e/workbench.spec.ts` 还覆盖首页选题推荐与预填新建、设置页模型管理（切角色模型并刷新侧栏、测试连接并缓存模型候选、校验并增删供应商）。`backend/tests/e2e_app.py` 对模型管理使用临时 `ModelAdmin` 副本，假 `test_provider` 不触网。
 
 ## 10. 暂缓项（需要时再加）
 

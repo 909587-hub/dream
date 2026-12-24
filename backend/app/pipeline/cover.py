@@ -93,6 +93,8 @@ async def run_cover(
     illustrations: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
     on_progress: Any = noop,
+    *,
+    research: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     options = options or {}
     settings = cover_settings(options)
@@ -131,8 +133,8 @@ async def run_cover(
             "error": str(e) or type(e).__name__,
         }
 
-    # 2) 取文中真实配图当参考素材
-    materials = pick_materials(illustrations) if use_materials else []
+    # 2) 取文中真实配图当参考素材，不足时用资料搜集阶段保存的图片补充
+    materials = pick_materials(illustrations, research) if use_materials else []
 
     # 3) 组 prompt 出图
     prompt = build_prompt(brief=brief, style=style, has_ref=len(materials) > 0)
@@ -181,14 +183,22 @@ async def run_cover(
     }
 
 
-def pick_materials(illustrations: dict[str, Any] | None) -> list[str]:
-    """优先用真实原图当参考，AI 生成的示意图参考价值低。"""
+def pick_materials(
+    illustrations: dict[str, Any] | None, research: dict[str, Any] | None = None
+) -> list[str]:
+    """优先用文中真实原图当参考；不足 3 张时用资料阶段收集的图片补齐。"""
     out: list[str] = []
     for s in (illustrations or {}).get("sections") or []:
         chosen_id = s.get("chosenId")
         c = next((x for x in (s.get("candidates") or []) if x.get("id") == chosen_id), None)
         if c and c.get("kind") == "original" and re.match(r"^https?:", c.get("imageUrl") or ""):
             out.append(c["imageUrl"])
+    for im in (research or {}).get("images") or []:
+        if len(out) >= 3:
+            break
+        url = im.get("imageUrl") if isinstance(im, dict) else None
+        if isinstance(url, str) and re.match(r"^https?:", url) and url not in out:
+            out.append(url)
     return out[:3]
 
 

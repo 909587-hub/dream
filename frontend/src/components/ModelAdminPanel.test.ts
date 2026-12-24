@@ -43,10 +43,10 @@ function makeView(): ModelsView {
         reason: '',
       },
       {
-        name: 'reviewer',
-        label: '正文评审',
+        name: 'vision',
+        label: '配图审核',
         provider: 'claude',
-        model: 'm-reviewer',
+        model: 'm-vision',
         api: 'chat',
         temperature: null,
         maxOutputTokens: null,
@@ -155,9 +155,9 @@ describe('ModelAdminPanel', () => {
     expect(
       (w.get('[data-testid="role-provider-research"]').element as HTMLSelectElement).value,
     ).toBe('ark')
-    expect(w.get('[data-testid="role-model-reviewer"]').element).toHaveProperty(
+    expect(w.get('[data-testid="role-model-vision"]').element).toHaveProperty(
       'value',
-      'm-reviewer',
+      'm-vision',
     )
     expect(w.findAll('.mm-role')).toHaveLength(3)
     expect(w.findAll('.mm-pc:not(.mm-new)')).toHaveLength(3)

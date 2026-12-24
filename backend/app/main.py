@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-import app.pipeline.handlers  # noqa: F401 — 导入即注册六步 handler（含正文评审）
+import app.pipeline.handlers  # noqa: F401 — 导入即注册六步 handler
 from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.models import router as models_router

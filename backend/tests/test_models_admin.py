@@ -43,7 +43,7 @@ def _write_config(tmp_path: Path) -> Path:
                 "maxOutputTokens": 8000,
             },
             "writer": {"label": "写作", "provider": "ark", "model": "m-writer", "temperature": 0.7},
-            "reviewer": {"label": "评审", "provider": "claude", "model": "m-reviewer"},
+            "vision": {"label": "配图审核", "provider": "claude", "model": "m-vision"},
         },
         "search": {
             "chain": ["ark", "mock"],
@@ -71,12 +71,12 @@ def _raw(admin: ModelAdmin) -> dict[str, Any]:
 
 def test_view_lists_roles_and_providers_without_secrets(admin: ModelAdmin) -> None:
     view = admin.view()
-    assert [r["name"] for r in view["roles"]] == ["research", "writer", "reviewer"]
+    assert [r["name"] for r in view["roles"]] == ["research", "writer", "vision"]
     research = view["roles"][0]
     assert research["provider"] == "ark" and research["model"] == "m-research"
     assert research["ready"] is True and research["reason"] == ""
-    reviewer = view["roles"][2]
-    assert reviewer["ready"] is False and "CLAUDE_TEST_KEY" in reviewer["reason"]
+    vision = view["roles"][2]
+    assert vision["ready"] is False and "CLAUDE_TEST_KEY" in vision["reason"]
 
     ark = view["providers"]["ark"]
     assert ark == {
@@ -202,11 +202,11 @@ def test_save_provider_validation(admin: ModelAdmin) -> None:
 def test_delete_provider(admin: ModelAdmin) -> None:
     with pytest.raises(BadRequestError, match="research、writer"):
         admin.delete_provider("ark")
-    with pytest.raises(BadRequestError, match="reviewer"):
+    with pytest.raises(BadRequestError, match="vision"):
         admin.delete_provider("claude")
     with pytest.raises(NotFoundError):
         admin.delete_provider("ghost")
-    admin.update_role("reviewer", {"provider": "ark", "model": "m-reviewer"})
+    admin.update_role("vision", {"provider": "ark", "model": "m-vision"})
     admin.delete_provider("claude")
     assert "claude" not in _raw(admin)["providers"]
 
@@ -282,7 +282,7 @@ def test_models_api_view_and_role_update(models_client: TestClient) -> None:
     res = models_client.get("/api/models")
     assert res.status_code == 200
     body = res.json()
-    assert {r["name"] for r in body["roles"]} == {"research", "writer", "reviewer"}
+    assert {r["name"] for r in body["roles"]} == {"research", "writer", "vision"}
     assert "ark-test-key" not in res.text
 
     res = models_client.put(
@@ -335,8 +335,8 @@ def test_models_api_providers(models_client: TestClient, tmp_path: Path) -> None
 
     # 切走 writer 后即可删除
     models_client.put("/api/models/roles/writer", json={"provider": "claude", "model": "c"})
-    # claude 也被 writer/reviewer 使用，先把 reviewer 也切走
-    models_client.put("/api/models/roles/reviewer", json={"provider": "ark", "model": "m"})
+    # claude 也被 writer/vision 使用，先把 vision 也切走
+    models_client.put("/api/models/roles/vision", json={"provider": "ark", "model": "m"})
     models_client.put("/api/models/roles/writer", json={"provider": "ark", "model": "m"})
     res = models_client.delete("/api/models/providers/claude")
     assert res.status_code == 200

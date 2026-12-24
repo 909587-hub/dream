@@ -12,9 +12,6 @@ const projects = useProjectsStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
 
-const review = computed(() => props.project.review)
-const editorial = computed(() => props.project.article?.editorial)
-const judge = computed(() => review.value?.judge ?? null)
 
 const editing = ref(false)
 const saving = ref(false)
@@ -23,7 +20,7 @@ const introDraft = ref('')
 
 const hasDownstream = computed(() => {
   const p = props.project
-  return Boolean(p.illustrations || p.layout || p.cover || p.review)
+  return Boolean(p.illustrations || p.layout || p.cover)
 })
 
 watch(
@@ -75,7 +72,7 @@ async function saveEdit(): Promise<void> {
     draft.value = []
     ui.notify(
       invalidated
-        ? '正文已保存；基于旧正文的配图 / 排版 / 封面 / 评审已清空，需要重新生成'
+        ? '正文已保存；基于旧正文的配图 / 排版 / 封面已清空，需要重新生成'
         : '正文已保存',
     )
   } catch (e) {
@@ -90,18 +87,13 @@ async function generate(): Promise<void> {
   await runStep('content')
 }
 
-async function runReview(): Promise<void> {
-  if (job.busyFor(props.project.id)) return
-  await runStep('review')
-}
-
 </script>
 
 <template>
   <aside class="card step-actions" aria-label="正文操作栏">
     <h3>正文</h3>
     <p class="desc">
-      3000 字以内整篇写作，长文分节起草。自动审读全文，必要时最多修订两轮，会增加模型用量。
+      3000 字以内整篇写作，长文分节起草。生成后直接返回正文，不自动审读或修订。
     </p>
     <div v-if="editing" class="acts">
       <button class="btn primary" data-testid="save-article" :disabled="saving" @click="saveEdit">
@@ -135,104 +127,13 @@ async function runReview(): Promise<void> {
       >
         编辑正文
       </button>
-      <button v-if="project.article"
-        class="btn sm"
-        data-testid="run-review"
-        :disabled="job.busyFor(project.id) || editing"
-        @click="runReview"
-      >
-        {{ review ? '重新评审' : '评审打分（参考）' }}
-      </button>
     </div>
 
   </aside>
-  <div v-if="editorial && !editing" class="card">
-    <h3>自动校审 · {{ editorial.passed ? '通过' : '需复核' }}{{ editorial.score == null ? '' : ` · ${editorial.score}/100` }}</h3>
-    <p class="desc">成稿 {{ project.article?.words }} 字，目标 {{ editorial.target }} 字 · 当前版本修订 {{ editorial.rounds }} 轮。评分仅基于提供的资料。</p>
-    <p v-if="editorial.critical" class="note warn">可能存在偏题、事实或引用错误，请人工核对后再发布。</p>
-    <ul class="facts"><li v-for="(issue, index) in editorial.issues" :key="index">{{ issue }}</li></ul>
-  </div>
-  <div v-if="project.article && review" class="card" data-testid="review-card">
-    <h3>评审（参考）</h3>
-    <template v-if="review">
-      <template v-if="judge">
-        <div class="rv-head">
-          <span class="rv-score" data-testid="review-score">{{ judge.overall }}</span>
-          <span class="rv-total">/ 5</span>
-          <span v-if="review.model" class="rv-model" data-testid="review-model">
-            {{ review.model.provider }} / {{ review.model.model }}
-          </span>
-        </div>
-        <p v-if="judge.summary" class="desc" style="margin: 6px 0 0" data-testid="review-summary">
-          {{ judge.summary }}
-        </p>
-        <div v-if="judge.dimensions.length" class="rv-dims" data-testid="review-dimensions">
-          <div
-            v-for="d in judge.dimensions"
-            :key="d.key || d.label"
-            class="rv-dim"
-            data-testid="review-dimension"
-          >
-            <span class="rv-lbl">{{ d.label }}</span>
-            <span class="rv-bar"><i :style="{ width: `${d.score * 20}%` }"></i></span>
-            <b>{{ d.score }}/5</b>
-            <span v-if="d.reason" class="rv-reason">{{ d.reason }}</span>
-          </div>
-        </div>
-        <template v-if="judge.strengths.length">
-          <label style="margin-top: 14px">写得好的地方</label>
-          <ul class="facts" data-testid="review-strengths">
-            <li v-for="(x, i) in judge.strengths" :key="i">{{ x }}</li>
-          </ul>
-        </template>
-        <template v-if="judge.issues.length">
-          <label style="margin-top: 14px">问题与修改建议</label>
-          <div class="rv-issues" data-testid="review-issues">
-            <div v-for="(x, i) in judge.issues" :key="i" class="rv-issue">
-              <div v-if="x.quote" class="rv-quote">「{{ x.quote }}」</div>
-              <div v-if="x.problem">{{ x.problem }}</div>
-              <div v-if="x.suggestion" class="rv-sug">建议：{{ x.suggestion }}</div>
-            </div>
-          </div>
-        </template>
-      </template>
-      <div v-else-if="review.judgeError" class="note warn" data-testid="review-judge-error">
-        评审模型未出分：{{ review.judgeError }}
-      </div>
-
-      <template v-if="review.rules.items.length">
-        <label style="margin-top: 14px" data-testid="review-rules-title">
-          规则检查（{{ review.rules.warns }} 项提醒）
-        </label>
-        <div class="rv-rules" data-testid="review-rules">
-          <div
-            v-for="it in review.rules.items"
-            :key="it.key"
-            :class="['rv-rule', it.level]"
-            :data-testid="`review-rule-${it.key}`"
-          >
-            <span class="rv-ic">{{ it.level === 'ok' ? '✓' : '!' }}</span>
-            <div>
-              <div class="rv-rt">{{ it.label }}{{ it.count ? `（${it.count}）` : '' }}</div>
-              <div v-if="it.detail" class="rv-rd">{{ it.detail }}</div>
-              <ul v-if="it.examples.length" class="rv-ex">
-                <li v-for="(e, i) in it.examples" :key="i">{{ e }}</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <div class="hint" style="margin-top: 10px" data-testid="review-note">
-        {{ review.note || '仅供参考' }}
-      </div>
-    </template>
-  </div>
-
   <template v-if="project.article">
     <template v-if="editing">
       <div v-if="hasDownstream" class="note warn" data-testid="article-edit-warn">
-        保存后，基于旧正文的配图、排版、封面和评审会被清空，需要重新生成。
+        保存后，基于旧正文的配图、排版、封面会被清空，需要重新生成。
       </div>
       <div class="card" data-testid="article-editor">
         <h3>编辑正文</h3>

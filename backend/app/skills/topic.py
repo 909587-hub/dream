@@ -33,6 +33,12 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
         "type": "string",
         "description": "贯穿全文的主线观点",
     },
+    {
+        "key": "counter",
+        "label": "反方观点",
+        "type": "string",
+        "description": "需要回应或反驳的不同看法",
+    },
     {"key": "audience", "label": "目标读者", "type": "string", "description": "写给谁看"},
     {"key": "avoid", "label": "避免方向", "type": "string", "description": "不要写成的样子"},
     {"key": "takeaway", "label": "读者收获", "type": "string", "description": "读完能带走什么"},

@@ -21,7 +21,6 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     research: null,
     outline: null,
     article: null,
-    review: null,
     illustrations: null,
     layout: null,
     cover: null,

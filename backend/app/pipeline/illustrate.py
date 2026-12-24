@@ -126,6 +126,7 @@ async def run_illustrate(
     verify: bool = True,
     *,
     sources: list | None = None,
+    images: list | None = None,
     previous: dict | None = None,
     options: dict | None = None,
 ) -> dict[str, Any]:
@@ -188,9 +189,32 @@ async def run_illustrate(
         pages = [] if custom else cited_pages(sec, sources or [])
         candidates: list[dict[str, Any]] = []
         seen = set(reserved)
+        if not custom and images:
+            fresh = [
+                item for item in research_candidates(images, sec) if item["imageUrl"] not in seen
+            ]
+            seen.update(item["imageUrl"] for item in fresh)
+            if verify and fresh:
+                await report(
+                    on_progress,
+                    {
+                        "stage": "verify",
+                        "index": i,
+                        "message": f"正在审核资料中提取的第 {i + 1} 节候选图（{len(fresh)} 张）…",
+                    },
+                )
+                fresh = await vision_rank(fresh, sec, article)
+            candidates.extend(fresh)
+            candidates.sort(
+                key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True
+            )
         visited = set()
         queries = []
         for term in terms:
+            if candidates and (
+                not verify or candidates[0].get("visionFit", -1) >= (threshold if fallback else 70)
+            ):
+                break
             queries.append(term)
             try:
                 res = await search(term, limit=6, intent="image")
@@ -301,6 +325,31 @@ def build_query(article: dict[str, Any], section: dict[str, Any]) -> str:
     if hint:
         return hint
     return f"{article.get('title')} {section.get('heading')} 现场 照片"
+
+
+def research_candidates(
+    images: list[dict[str, Any]], section: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """把资料搜集阶段保存的图片转成当前章节的候选图并按章节打分。"""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for im in images:
+        if not isinstance(im, dict):
+            continue
+        url = im.get("imageUrl")
+        if not isinstance(url, str) or not re.match(r"^https?:", url) or url in seen:
+            continue
+        seen.add(url)
+        candidate = {**im}
+        candidate.setdefault("id", hash_id(url))
+        candidate.setdefault("kind", "original")
+        candidate.setdefault("caption", im.get("pageTitle") or "")
+        candidate.setdefault("siteName", host_of(im.get("pageUrl") or ""))
+        candidate.setdefault("credit", build_credit(candidate))
+        candidate["score"] = score_candidate(candidate, section)
+        out.append(candidate)
+    out.sort(key=lambda item: item["score"], reverse=True)
+    return out[: _policy().candidatesPerSection or 6]
 
 
 async def _extract_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:

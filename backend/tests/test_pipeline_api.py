@@ -499,11 +499,10 @@ def test_put_article_updates_sections_and_invalidates_downstream(
     assert art["sections"][1]["markdown"] == "## 二\n\n第二节也改了。"
     assert art["markdown"] == "\n\n".join(s["markdown"] for s in art["sections"])
     assert art["words"] == sum(s["words"] for s in art["sections"])
-    # 正文变了，下游产物与评审全部失效
+    # 正文变了，下游产物全部失效
     assert proj["illustrations"] is None
     assert proj["layout"] is None
     assert proj["cover"] is None
-    assert proj["review"] is None
     assert proj["research"] is not None
     assert proj["outline"] is not None
     assert proj["step"] == 3

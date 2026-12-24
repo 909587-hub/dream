@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useJobStore } from '../stores/job'
 import { useProjectsStore } from '../stores/projects'
-import type { Project, Review } from '../types/project'
+import type { Project } from '../types/project'
 import StepContent from './StepContent.vue'
 
 function makeProject(overrides: Partial<Project> = {}): Project {
@@ -26,54 +26,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
       markdown: '## 第一节\n\n正文内容。',
       words: 8,
     },
-    review: null,
     illustrations: null,
     layout: null,
     cover: null,
-    ...overrides,
-  }
-}
-
-function makeReview(overrides: Partial<Review> = {}): Review {
-  return {
-    generatedAt: '2026-12-21T00:00:00.000Z',
-    words: 8,
-    model: { role: 'reviewer', provider: 'ark', model: 'm-reviewer' },
-    rules: {
-      words: 8,
-      paragraphs: 1,
-      warns: 1,
-      items: [
-        {
-          key: 'cliche',
-          label: '套话/模板腔',
-          level: 'warn',
-          count: 2,
-          examples: ['综上所述'],
-          detail: '发现 2 处常见套话',
-        },
-        {
-          key: 'dashes',
-          label: '破折号密度',
-          level: 'ok',
-          count: 0,
-          examples: [],
-          detail: '全文 0 处',
-        },
-      ],
-    },
-    judge: {
-      overall: 4,
-      dimensions: [
-        { key: 'naturalness', label: '自然度/人味', score: 4, reason: '读起来自然' },
-        { key: 'substance', label: '信息量与具体性', score: 3, reason: '例子略少' },
-      ],
-      strengths: ['切题'],
-      issues: [{ quote: '综上所述', problem: '套话', suggestion: '直接给结论' }],
-      summary: '整体不错',
-    },
-    judgeError: '',
-    note: '仅供参考',
     ...overrides,
   }
 }
@@ -95,56 +50,10 @@ describe('StepContent', () => {
     vi.restoreAllMocks()
   })
 
-  it('hides the review card until an article exists', async () => {
+  it('runs content without an existing article', async () => {
     const { w, runSpy } = await setup(makeProject({ article: null }))
-    expect(w.find('[data-testid="review-card"]').exists()).toBe(false)
     await w.get('[data-testid="run-content"]').trigger('click')
     expect(runSpy).toHaveBeenCalledWith('p1', 'content', {})
-  })
-
-  it('shows the review button and runs the review job step', async () => {
-    const { w, runSpy } = await setup(makeProject())
-    expect(w.get('[data-testid="run-review"]').text()).toBe('评审打分（参考）')
-    await w.get('[data-testid="run-review"]').trigger('click')
-    await flushPromises()
-    expect(runSpy).toHaveBeenCalledWith('p1', 'review', {})
-  })
-
-  it('renders judge score, dimensions, strengths, issues and rule checks', async () => {
-    const { w } = await setup(makeProject({ review: makeReview() }))
-    expect(w.get('[data-testid="run-review"]').text()).toBe('重新评审')
-    expect(w.get('[data-testid="review-score"]').text()).toBe('4')
-    expect(w.get('[data-testid="review-model"]').text()).toBe('ark / m-reviewer')
-    expect(w.get('[data-testid="review-summary"]').text()).toBe('整体不错')
-    expect(w.findAll('[data-testid="review-dimension"]')).toHaveLength(2)
-    expect(w.get('[data-testid="review-dimensions"]').text()).toContain('自然度/人味')
-    expect(w.get('[data-testid="review-strengths"]').text()).toContain('切题')
-    const issues = w.get('[data-testid="review-issues"]').text()
-    expect(issues).toContain('「综上所述」')
-    expect(issues).toContain('建议：直接给结论')
-    expect(w.get('[data-testid="review-rules-title"]').text()).toContain('规则检查（1 项提醒）')
-    expect(w.findAll('[data-testid="review-rules"] .rv-rule')).toHaveLength(2)
-    const cliche = w.get('[data-testid="review-rule-cliche"]')
-    expect(cliche.classes()).toContain('warn')
-    expect(cliche.text()).toContain('套话/模板腔（2）')
-    expect(cliche.text()).toContain('综上所述')
-    expect(w.get('[data-testid="review-rule-dashes"]').classes()).toContain('ok')
-    expect(w.get('[data-testid="review-note"]').text()).toBe('仅供参考')
-  })
-
-  it('shows judgeError while still showing rule results', async () => {
-    const { w } = await setup(
-      makeProject({
-        review: makeReview({
-          judge: null,
-          model: null,
-          judgeError: '未配置 reviewer 角色（config/models.json）',
-        }),
-      }),
-    )
-    expect(w.find('[data-testid="review-score"]').exists()).toBe(false)
-    expect(w.get('[data-testid="review-judge-error"]').text()).toContain('未配置 reviewer 角色')
-    expect(w.find('[data-testid="review-rules"]').exists()).toBe(true)
   })
 
   it('edits article sections and saves them', async () => {

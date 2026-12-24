@@ -189,7 +189,6 @@ async def save_article(
         sections.append(section)
 
     article = dict(current)
-    article.pop("editorial", None)
     article["sections"] = sections
     intro = body.article.get("intro", current.get("intro", ""))
     if not isinstance(intro, str) or len(intro) > _MAX_SECTION_MARKDOWN:
@@ -198,7 +197,7 @@ async def save_article(
     article["markdown"] = article_markdown(article["intro"], sections)
     article["words"] = count_words(article["markdown"])
 
-    # 正文改了，基于旧正文的评审与下游配图/排版/封面全部失效
+    # 正文改了，下游配图/排版/封面全部失效
     await artifact_service.save_artifact(session, project_id, "content", article)
     await session.commit()
     return {"project": await project_detail(session, project_id)}

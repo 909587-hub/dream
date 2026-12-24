@@ -189,6 +189,31 @@ def test_pick_materials() -> None:
         "https://img/4.jpg",
     ]
     assert pick_materials(None) == []
+    research = {
+        "images": [
+            {"imageUrl": "https://img/r1.jpg"},
+            {"imageUrl": "https://img/3.jpg"},
+            {"imageUrl": "https://img/r2.jpg"},
+        ]
+    }
+    assert pick_materials(
+        {
+            "sections": [
+                {
+                    "chosenId": "a",
+                    "candidates": [
+                        {"id": "a", "kind": "original", "imageUrl": "https://img/1.jpg"}
+                    ],
+                }
+            ]
+        },
+        research,
+    ) == ["https://img/1.jpg", "https://img/r1.jpg", "https://img/3.jpg"]
+    assert pick_materials(None, research) == [
+        "https://img/r1.jpg",
+        "https://img/3.jpg",
+        "https://img/r2.jpg",
+    ]
 
 
 def test_build_prompt_full_and_minimal() -> None:

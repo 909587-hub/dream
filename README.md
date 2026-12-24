@@ -80,7 +80,6 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 | `writer` | 正文写作 | 温度高一些，上下文要大 |
 | `vision` | 配图审核 | 看图判断是否贴题，需支持图片输入 |
 | `image` | 封面与示意图生成 | 图片生成模型 |
-| `reviewer` | 正文评审（参考打分） | 独立于写作模型给正文打分；未配置时正文步骤仍可做规则检查，只提示评审模型未出分 |
 
 想把正文换成 Claude，只改一处：
 
@@ -97,26 +96,20 @@ backend/.venv/bin/python backend/scripts/import_json.py [--source DIR] [--overwr
 - **选题**：先让 `outline` 角色读原始选题与补充要求，给出体裁、主题、切入点、读者、要点等创作方向并确认；**没确认选题之前，后续步骤是锁住的**，只有确认过的方向会带进资料搜集。
 - **资料**：先预览创作方向，确认主题和问题后再搜集。预览不改动原稿，重新搜集会清除下游成果。
 - **大纲**：章节、要点、引用资料编号、配图提示、建议字数，全部可在界面上编辑、增删、调序
-- **正文**：3000 字以内整篇写作，长文分节起草。自动校审检查意图、深度、自然度、逻辑、事实、角色和字数，目标范围 ±10%，低于 90 分、严重问题或超出范围时最多修订两轮。保留较优稿，问题独立显示，不进入排版。审核只对照已有材料，不能替代人工核实。自动修订会增加模型用量。
+- **正文**：3000 字以内整篇写作，长文分节起草。生成后直接返回正文，不自动审读或修订。
 - **配图**：按章节检索新闻页/官网原图，校验尺寸并打分排序，每节给出多个候选，点缩略图换图
 - **排版**：把正文、选定配图、署名和参考资料合成最终 HTML / Markdown，内置多套主题，可预览、可导出
 - **封面**：文本模型读完正文提炼画面创意，结合文中真实配图素材，由图片模型出多张变体供挑选
 
 每一步的产物都落在 SQLite（`artifacts` 表，保留版本），刷新页面、重启服务都不丢，也可以单独重做某一步 —— 重做上游会自动清掉下游失效的产物（排版不清封面；换配图只清排版）。
 
-长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。除七步外，`review` 也可以作为任务步骤发起（正文评审），不占步骤条位置，不算进七步进度。
+长任务统一走 job：`POST /api/projects/{id}/steps/{step}` 创建任务 → `GET /api/jobs/{id}/events`（SSE）推送 `progress` / `retry` / `done` / `error` / `canceled`，支持断线续传、取消和失败重试。
 
-每一步都是一个带版本的 **Skill**（`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover` / `review`）：界面上「查看详情」会展示本次真正会提交给模型的输入、提示词、角色与模型、参数和输出契约（`POST /api/projects/{id}/skills/{skill}/preview`，纯拼装、不调模型），以及最近几次实际提交的快照（`GET /api/projects/{id}/skill-runs`，存 `skill_runs` 表）。
+每一步都是一个带版本的 **Skill**（`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover`）：界面上「查看详情」会展示本次真正会提交给模型的输入、提示词、角色与模型、参数和输出契约（`POST /api/projects/{id}/skills/{skill}/preview`，纯拼装、不调模型），以及最近几次实际提交的快照（`GET /api/projects/{id}/skill-runs`，存 `skill_runs` 表）。
 
-## 选题推荐、正文评审与模型管理
+## 选题推荐与模型管理
 
-**选题推荐（首页）**：选一个行业（内置 20 个常见行业，可自行输入），后端并发检索权威新闻、官方网站和社交平台的最新动态，可选参考全网热榜（微博 / 百度 / 今日头条，跨平台聚类、热度分、10 分钟缓存与失败隔离，来源可在 `config/hot_sources.json` 配置），交给 `outline` 角色归纳选题卡片：类型（热点 / 常青 / 高频）、标题与标题候选、切入角度、理由、关键词、推荐框架、点击潜力、工作量、评分拆分与来源。评分按 `热度×0.3 + 相关度×0.4 + 切入价值×0.3` 后端重算，叠加内容风格加成（≤ +2），并执行黑名单过滤、相似标题去重、近 7/30 天历史降权与热点/常青/高频配比。首页可打开「选题偏好」配置关注领域、目标读者、内容风格、黑名单、常青方向、默认是否参考热榜与每次推荐数量（保存在 `data/topic_profile.json`）。检索全部失败或没有结果时会明确标黄提示，不会伪造选题。点击「用这个选题 →」会把标题、角度、理由、来源带入新建选题弹窗，并把 `topicMeta`（关键词 / 类型 / 框架 / 总分）写入项目 `requirements.topicMeta`，供后续历史去重使用。接口：`POST /api/topics/suggest`（`{ "industry": "...", "includeHot"?: bool, "limit"?: int }`）、`GET/PUT /api/topics/profile`，与步骤任务共用按 IP 的限流。
-
-**正文评审（正文步骤内，「评审（参考）」卡片）**：对已生成的正文做两件事——
-- 确定性规则检查：套话/模板腔、小标题样式、收尾段句式重复、段落长短变化、`[n]` 引用标注、跨节重复片段、破折号密度、章节字数偏离大纲，共 8 项；
-- 独立评审模型打分：由 `reviewer` 角色读大纲与正文，给出 1–5 分总分、分维度得分与理由、写得好的地方、问题与修改建议。分数只用于横向比较提示词效果，不作权威结论。
-
-评审结果存为 `review` 产物；重做资料、大纲或正文会清掉旧评审（避免分数对不上新正文），单独重做评审则覆盖。`reviewer` 未配置或调用失败时规则检查结果照常返回，界面提示「评审模型未出分」。
+**选题推荐（首页）**：选一个行业（内置 20 个常见行业，可自行输入），后端并发检索权威新闻、官方网站和社交平台的最新动态，可选参考全网热榜（微博 / 百度 / 今日头条，跨平台聚类、热度分、10 分钟缓存与失败隔离，来源可在 `config/hot_sources.json` 配置），交给 `outline` 角色归纳选题卡片：类型（热点 / 常青 / 高频）、标题与标题候选、切入角度、理由、关键词、推荐框架、点击潜力、工作量、评分拆分与来源。评分按 `热度×0.3 + 相关度×0.4 + 切入价值×0.3` 后端重算，叠加内容风格加成（≤ +2），并执行黑名单过滤、相似标题去重、近 7/30 天历史降权与热点/常青/高频配比。首页可打开「选题偏好」配置关注领域、目标读者、内容风格、黑名单、常青方向、默认是否参考热榜与每次推荐数量（保存在 `data/topic_profile.json`）。检索全部失败或没有结果时会明确标黄提示，不会伪造选题。点击「用这个选题 →」会把标题、角度、理由、来源带入新建选题弹窗，并把 `topicMeta`（关键词 / 类型 / 框架 / 总分）写入项目 `requirements.topicMeta`，供后续历史去重使用。结果头部可点「🔄 换一批」，把已展示标题作为 `exclude` 重新推荐（模型提示避开 + 后端相似度过滤，淘汰数计入 `stats.filteredExcluded`）。首页还会读取 `GET /api/topics/history-stats` 显示历史项目摘要（项目数 / 平均分 / 常用框架）。勾选多个选题后可以「🧩 组合选题」合并成一个新选题，或「📚 拆成系列」按指定篇数（2–8）策划连载，结果同样可一键带入新建弹窗。接口：`POST /api/topics/suggest`（`{ "industry": "...", "includeHot"?: bool, "limit"?: int, "exclude"?: string[] }`）、`POST /api/topics/plan`（`{ "topics": [...], "mode": "combine" | "series", "parts"?: int }`）、`GET/PUT /api/topics/profile`、`GET /api/topics/history-stats`，与步骤任务共用按 IP 的限流。
 
 **模型管理（设置页 /「模型与服务」）**：
 - 角色区：为每个角色切换供应商和模型（测试连接后返回的模型列表会作为输入框候选）；
@@ -175,7 +168,7 @@ backend/
     logging_setup.py        JSON 结构化日志 + 请求 ID
     api/                    routers：health, projects, jobs, pipeline, usage, models, topics, skills
     services/               业务编排：projects / jobs / artifacts / importer / usage / rate_limit / search_status / models_admin / skill_runs
-    pipeline/               七步流水线 research / outline / content / illustrate / layout / cover + review / topics + handlers
+    pipeline/               七步流水线 research / outline / content / illustrate / layout / cover + topics + handlers
     skills/                 每步一个 Skill：MANIFEST + 提交预览（复用 pipeline 的提示词，不调模型）
     providers/              llm.py（chat / responses / anthropic）、search.py、scrape.py、image.py
     workers/                asyncio 任务 runner、handler 注册表
@@ -196,7 +189,7 @@ frontend/
   playwright.config.ts
 data/                       运行时数据：app.db + assets/（gitignore）
 docs/architecture.md        技术框架与阶段说明
-docs/topic-selection-plan.md 选题系统开发方案（M1–M3 已实现：`pipeline/topics.py` / `topic_scoring.py` / `hotlists.py`、`services/topic_profile.py`、`config/hot_sources.json`）
+docs/topic-selection-plan.md 选题系统开发方案（M1–M3 已实现，M4 部分实现：`pipeline/topics.py` / `topic_scoring.py` / `hotlists.py`、`services/topic_profile.py`、`topic_stats.py`、`config/hot_sources.json`）
 Dockerfile                  多阶段镜像：Node 构建前端 → Python 运行后端
 docker-compose.yml          单容器编排（127.0.0.1:8001，挂载 data/ 与 config/models.json）
 .github/workflows/ci.yml    后端 / 前端 / 镜像构建三组 CI 任务

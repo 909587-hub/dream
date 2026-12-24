@@ -1,6 +1,6 @@
 # 选题系统开发方案
 
-> 状态：待开发（下一步实施）
+> 状态：M1–M3 已完成；M4 大部分实现（换一批、历史表现统计、组合多个选题、系列策划），仅「近一周同领域公众号文章」外部信号与 `topic_feedback` 表待排期
 > 目标：把首页「选题推荐」从“按行业搜索 → 模型直接给选题”升级为“多源候选 → 聚类去重 → 按账号定位打分 → 生成选题卡片 → 人工选择”。
 
 ## 1. 背景
@@ -535,12 +535,18 @@ class TopicSuggestRequest(BaseModel):
 - 单个榜单失败不影响推荐；
 - 关闭时行为与之前一致。
 
-### M4：高频需求与复盘（P2）⬜ 未开始
+### M4：高频需求与复盘（P2）🟡 进行中
+
+已完成：
+
+- 「换一批」：`POST /api/topics/suggest` 新增可选 `exclude: string[]`（已展示的标题）；提示词中提示模型避开这些选题，后端再做确定性过滤（bigram 相似度 ≥ 0.45 或归一化后互相包含即淘汰），淘汰数计入 `stats.filteredExcluded`；首页结果头部提供「🔄 换一批」按钮，带上当前列表标题重新请求。
+- 历史选题表现统计：`GET /api/topics/history-stats` 汇总项目 `requirements.topicMeta`，返回项目数、有元信息项目数、平均分、按框架 / 类型分组的数量与平均分、高频关键词（前 10）；首页在推荐区下方展示一行摘要（历史项目数 · 平均分 · 常用框架）。
+
+- 组合多个选题 / 系列策划：`POST /api/topics/plan`（`{ topics: [{title, angle?, reason?, keywords?}], mode: "combine" | "series", parts?: int, industry?: string }`）。`combine` 把选中的 ≥2 个选题合并成一张新选题卡片（标题候选、角度、理由、关键词、框架、点击潜力、工作量、大纲要点，附 `sourceTopics`）；`series` 按 `parts`（2–8）拆成递进的多篇系列。模型失败时退回确定性结果（合并标题 / 按原选题逐篇），返回 `degraded` 与 `note`；接口同样按 IP 限流。首页选题卡片可多选，结果头部出现「🧩 组合选题」「📚 拆成系列」（带篇数输入），结果面板中每条都可「用这个选题 →」带入新建弹窗。
+
+待做：
 
 - 接入「近一周同领域公众号文章」作为高频需求信号；
-- 统计历史项目的框架 / 标题风格表现；
-- 支持「换一批」和「组合多个选题」；
-- 系列策划：把一个主题拆成多篇；
 - 如需长期保存阅读 / 分享数据，再新增 `topic_feedback` 表和 Alembic 迁移。
 
 ## 9. 文件清单
@@ -553,6 +559,7 @@ class TopicSuggestRequest(BaseModel):
 - 新增：`backend/app/pipeline/hotlists.py`
 - 新增：`backend/app/pipeline/topic_scoring.py`
 - 新增：`backend/app/services/topic_profile.py`
+- 新增：`backend/app/services/topic_stats.py`（历史选题表现统计）
 - 新增：`config/hot_sources.json`（可选）
 - 测试：`backend/tests/test_topics.py`、`test_hotlists.py`、`test_topic_scoring.py`、`test_topic_profile.py`
 

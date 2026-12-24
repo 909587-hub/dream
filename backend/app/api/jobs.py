@@ -28,7 +28,6 @@ router = APIRouter(tags=["jobs"])
 # 步骤对上游产物的硬性依赖（与旧版接口的 400 提示一致）
 _STEP_PREREQS: dict[str, tuple[str, str]] = {
     "content": ("outline", "请先生成大纲"),
-    "review": ("article", "请先生成正文"),
     "illustrate": ("article", "请先生成正文"),
     "cover": ("article", "请先生成正文"),
 }

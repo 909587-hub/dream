@@ -41,7 +41,7 @@ SYSTEM = """你是公众号主编，先根据原始选题、备注、读者和�
 DEFAULT_STYLE = "专业、克制、有信息密度"
 
 
-def _material_block(research: dict[str, Any] | None) -> str:
+def _digest_block(research: dict[str, Any] | None) -> str:
     research = research or {}
     d = research.get("digest") or {}
     parts: list[str] = []
@@ -60,6 +60,12 @@ def _material_block(research: dict[str, Any] | None) -> str:
     if quotes:
         rows = [f"  - {q.get('speaker') or '佚名'}：「{q.get('text')}」" for q in quotes]
         parts.append("可用引述：\n" + "\n".join(rows))
+    return "\n\n".join(parts)
+
+
+def _material_block(research: dict[str, Any] | None) -> str:
+    research = research or {}
+    parts = [part for part in (_digest_block(research),) if part]
     sources = research.get("sources") or []
     if sources:
         rows = [f"  [{i}] {s.get('title')} — {s.get('site')}" for i, s in enumerate(sources)]
@@ -79,11 +85,15 @@ def build_outline_prompt(
 
     brief = (research or {}).get("brief")
     if brief:
-        material_block = "\n".join(
+        source_rows = "\n".join(
             f"[{index}] {source.get('title')} — {str(source.get('snippet') or '')[:160]}"
             for index, source in enumerate((research or {}).get("sources") or [])
             if not source.get("placeholder")
         )
+        digest_block = _digest_block(research)
+        if source_rows:
+            digest_block = f"{digest_block}\n\n资料清单：\n{source_rows}".strip()
+        material_block = digest_block
     else:
         material_block = _material_block(research)
     prompt = (

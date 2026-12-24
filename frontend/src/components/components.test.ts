@@ -19,7 +19,6 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     research: null,
     outline: null,
     article: null,
-    review: null,
     illustrations: null,
     layout: null,
     cover: null,
@@ -312,7 +311,7 @@ describe('SkillPanel', () => {
       skill: {
         ...basePreview.skill,
         key: skill,
-        name: skill === 'review' ? '正文评审（参考）' : '生成正文',
+        name: '生成正文',
       },
     }))
     const listSkillRuns = vi.fn(async () => ({ runs }))
@@ -359,16 +358,6 @@ describe('SkillPanel', () => {
     expect(call.text()).toContain('前言')
     expect(w.get('[data-testid="skill-outputs"]').text()).toContain('全文 Markdown')
     expect(w.get('[data-testid="skill-notes"]').text()).toContain('说明一')
-    vi.useRealTimers()
-  })
-
-  it('switches between content and review skills on the same step', async () => {
-    const { w, previewSkill } = await setup()
-    await w.get('[data-testid="skill-tab-review"]').trigger('click')
-    await vi.advanceTimersByTimeAsync(300)
-    await flushPromises()
-    expect(previewSkill).toHaveBeenLastCalledWith('p1', 'review', {})
-    expect(w.get('[data-testid="skill-name"]').text()).toBe('正文评审（参考）')
     vi.useRealTimers()
   })
 

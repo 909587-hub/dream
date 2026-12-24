@@ -61,7 +61,7 @@ def test_successful_job_saves_full_skill_snapshot(client: TestClient, register: 
     assert run["skill"] == "research"
     assert run["status"] == "succeeded"
     assert run["artifactVersion"] == 1
-    assert run["skillVersion"] == "1.1.0"
+    assert run["skillVersion"] == "1.2.0"
     assert run["error"] is None
     assert run["startedAt"] and run["finishedAt"]
     assert run["params"]["brief"]["theme"] == "AI 芯片"

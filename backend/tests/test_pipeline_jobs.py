@@ -204,9 +204,16 @@ def test_handler_cover_regenerates_existing_layout(
     called: dict[str, Any] = {}
 
     async def fake_run_cover(
-        article: Any, illustrations: Any = None, options: Any = None, on_progress: Any = None
+        article: Any,
+        illustrations: Any = None,
+        options: Any = None,
+        on_progress: Any = None,
+        *,
+        research: Any = None,
     ) -> dict:
-        called.update(article=article, illustrations=illustrations, options=options)
+        called.update(
+            article=article, illustrations=illustrations, options=options, research=research
+        )
         await on_progress({"stage": "brief", "message": "提炼创意"})
         return {
             "brief": {},
@@ -285,7 +292,12 @@ def test_handler_cover_accepts_flat_params_and_no_layout(
     called: dict[str, Any] = {}
 
     async def fake_run_cover(
-        article: Any, illustrations: Any = None, options: Any = None, on_progress: Any = None
+        article: Any,
+        illustrations: Any = None,
+        options: Any = None,
+        on_progress: Any = None,
+        *,
+        research: Any = None,
     ) -> dict:
         called["options"] = options
         return {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.skills import content, cover, illustrate, layout, outline, research, review, topic
+from app.skills import content, cover, illustrate, layout, outline, research, topic
 
 SKILL_ORDER: list[str] = [
     "topic",
@@ -14,7 +14,6 @@ SKILL_ORDER: list[str] = [
     "illustrate",
     "layout",
     "cover",
-    "review",
 ]
 
 _MODULES: dict[str, Any] = {
@@ -25,7 +24,6 @@ _MODULES: dict[str, Any] = {
     "illustrate": illustrate,
     "layout": layout,
     "cover": cover,
-    "review": review,
 }
 
 

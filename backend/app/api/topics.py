@@ -22,6 +22,7 @@ from app.services.topic_profile import (
     normalize_profile,
     save_profile,
 )
+from app.services.topic_stats import summarize_history
 from app.settings import get_settings
 
 router = APIRouter(prefix="/topics", tags=["topics"])
@@ -31,6 +32,14 @@ class TopicSuggestRequest(BaseModel):
     industry: str = ""
     includeHot: bool | None = None
     limit: int | None = None
+    exclude: list[str] | None = None
+
+
+class TopicPlanRequest(BaseModel):
+    topics: list[dict[str, Any]] = []
+    mode: str = "combine"
+    parts: int | None = None
+    industry: str = ""
 
 
 def _profile_path(request: Request) -> Path:
@@ -84,6 +93,37 @@ async def _recent_history(session: AsyncSession) -> list[dict[str, Any]]:
     return history
 
 
+@router.get("/history-stats")
+async def get_history_stats(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    rows = (
+        (await session.execute(select(Project).order_by(Project.created_at.desc()))).scalars().all()
+    )
+    projects = [
+        {
+            "topic": p.topic,
+            "meta": (p.requirements or {}).get("topicMeta")
+            if isinstance(p.requirements, dict)
+            else None,
+        }
+        for p in rows
+    ]
+    return {"stats": summarize_history(projects)}
+
+
+async def _all_history_stats(session: AsyncSession) -> dict[str, Any]:
+    rows = (await session.execute(select(Project))).scalars().all()
+    projects = [
+        {
+            "topic": p.topic,
+            "meta": (p.requirements or {}).get("topicMeta")
+            if isinstance(p.requirements, dict)
+            else None,
+        }
+        for p in rows
+    ]
+    return summarize_history(projects)
+
+
 @router.post("/suggest")
 async def suggest_topics(
     body: TopicSuggestRequest,
@@ -93,6 +133,7 @@ async def suggest_topics(
 ) -> dict[str, Any]:
     profile: TopicProfile = load_profile(_profile_path(request))
     history = await _recent_history(session)
+    history_stats = await _all_history_stats(session)
     try:
         return await topics_pipeline.run_topic_suggest(
             industry=body.industry,
@@ -100,6 +141,27 @@ async def suggest_topics(
             include_hot=body.includeHot,
             limit=body.limit,
             history=history,
+            exclude=body.exclude,
+            history_stats=history_stats,
+        )
+    except ValueError as e:
+        raise BadRequestError(str(e) or "请求参数不合法") from e
+
+
+@router.post("/plan")
+async def plan_topics(
+    body: TopicPlanRequest,
+    request: Request,
+    _rate: None = Depends(enforce_rate_limit),
+) -> dict[str, Any]:
+    profile: TopicProfile = load_profile(_profile_path(request))
+    try:
+        return await topics_pipeline.run_topic_plan(
+            body.topics,
+            mode=body.mode,
+            parts=body.parts,
+            profile=profile,
+            industry=body.industry,
         )
     except ValueError as e:
         raise BadRequestError(str(e) or "请求参数不合法") from e

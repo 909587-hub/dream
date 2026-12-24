@@ -214,20 +214,37 @@ def _mix(
     return chosen[:limit], short
 
 
+def _matches_excluded(title: str, excluded: list[str]) -> bool:
+    cur_norm = _normalize_text(title)
+    for ex in excluded:
+        if bigram_similarity(title, ex) >= DEFAULT_SIMILARITY:
+            return True
+        ex_norm = _normalize_text(ex)
+        if len(ex_norm) >= 2 and (ex_norm in cur_norm or cur_norm in ex_norm):
+            return True
+    return False
+
+
 def filter_and_rank(
     topics: list[dict[str, Any]],
     profile: TopicProfile,
     *,
     history: list[dict[str, Any]] | None = None,
+    exclude: list[str] | None = None,
     limit: int = 10,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """黑名单淘汰 → 按分数排序 → 相似标题去重 → 按配比取前 N 条。"""
+    """黑名单淘汰 → 排除已展示选题 → 按分数排序 → 相似标题去重 → 按配比取前 N 条。"""
     candidates = len(topics)
     filtered_blacklist = 0
+    filtered_excluded = 0
+    excluded_titles = [str(x).strip() for x in (exclude or []) if str(x).strip()]
     kept: list[dict[str, Any]] = []
     for t in topics:
         if hits_blacklist(t, profile.blacklist):
             filtered_blacklist += 1
+            continue
+        if excluded_titles and _matches_excluded(str(t.get("title") or ""), excluded_titles):
+            filtered_excluded += 1
             continue
         kept.append(t)
 
@@ -249,6 +266,7 @@ def filter_and_rank(
         "candidates": candidates,
         "kept": len(mixed),
         "filteredBlacklist": filtered_blacklist,
+        "filteredExcluded": filtered_excluded,
         "filteredDuplicate": filtered_duplicate,
         "short": int(short),
     }

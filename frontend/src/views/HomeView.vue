@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getTopicProfile, suggestTopics } from '../api/topics'
+import { getTopicHistoryStats, getTopicProfile, planTopics, suggestTopics } from '../api/topics'
 import type {
   HotCluster,
   SuggestedTopic,
+  TopicHistoryStats,
+  TopicPlanInput,
+  TopicPlanResult,
   TopicProfile,
   TopicSource,
   TopicSuggestResult,
@@ -65,6 +68,11 @@ const result = ref<TopicSuggestResult | null>(null)
 const includeHot = ref(false)
 const profile = ref<TopicProfile>(defaultProfile())
 const profileOpen = ref(false)
+const historyStats = ref<TopicHistoryStats | null>(null)
+const selected = ref<number[]>([])
+const seriesParts = ref(4)
+const plan = ref<TopicPlanResult | null>(null)
+const planning = ref(false)
 
 const profileSummary = computed(() => {
   const p = profile.value
@@ -75,13 +83,28 @@ const profileSummary = computed(() => {
   return parts.length ? parts.join(' · ') : '未设置'
 })
 
+const historyText = computed(() => {
+  const st = historyStats.value
+  if (!st || !st.totalProjects) return ''
+  const parts: string[] = [`历史项目 ${st.totalProjects} 篇`]
+  if (st.avgScore !== null) parts.push(`平均 ${st.avgScore.toFixed(1)} 分`)
+  const topFramework = st.byFramework[0]
+  if (topFramework?.framework) {
+    parts.push(`常用框架 ${topFramework.framework} × ${topFramework.count}`)
+  }
+  return parts.join(' · ')
+})
+
 const statsText = computed(() => {
   const data = result.value
   if (!data) return ''
   const stats = data.stats
   const sources = stats?.candidates ?? data.sources.length
   const clusters = stats?.hotClusters ?? data.hotClusters?.length ?? 0
-  const dropped = (stats?.filteredBlacklist ?? 0) + (stats?.filteredDuplicate ?? 0)
+  const dropped =
+    (stats?.filteredBlacklist ?? 0) +
+    (stats?.filteredDuplicate ?? 0) +
+    (stats?.filteredExcluded ?? 0)
   return `检索资料 ${sources} 条 · 热榜话题 ${clusters} 个 · 淘汰 ${dropped} 条`
 })
 
@@ -93,9 +116,14 @@ onMounted(async () => {
   } catch {
     // 偏好读取失败不阻塞首页，使用默认配置
   }
+  try {
+    historyStats.value = (await getTopicHistoryStats()).stats
+  } catch {
+    // 历史统计失败不影响推荐
+  }
 })
 
-async function suggest(): Promise<void> {
+async function fetchSuggestions(exclude?: string[]): Promise<void> {
   const ind = industry.value.trim()
   if (!ind) {
     ui.notify('请先选择或输入一个行业', true)
@@ -105,13 +133,109 @@ async function suggest(): Promise<void> {
   loading.value = true
   error.value = ''
   result.value = null
+  selected.value = []
+  plan.value = null
   try {
-    result.value = await suggestTopics(ind, { includeHot: includeHot.value })
+    const options: { includeHot: boolean; exclude?: string[] } = {
+      includeHot: includeHot.value,
+    }
+    if (exclude && exclude.length) options.exclude = exclude
+    result.value = await suggestTopics(ind, options)
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     loading.value = false
   }
+}
+
+function suggest(): void {
+  void fetchSuggestions()
+}
+
+function shuffle(): void {
+  const titles = (result.value?.topics || []).map((t) => t.title).filter(Boolean)
+  void fetchSuggestions(titles)
+}
+
+function toggleSelect(index: number): void {
+  const pos = selected.value.indexOf(index)
+  if (pos >= 0) selected.value.splice(pos, 1)
+  else selected.value.push(index)
+  plan.value = null
+}
+
+function selectedTopics(): TopicPlanInput[] {
+  const topics = result.value?.topics || []
+  return selected.value
+    .slice()
+    .sort((a, b) => a - b)
+    .map((i) => topics[i])
+    .filter((t): t is SuggestedTopic => Boolean(t))
+    .map((t) => ({
+      title: t.title,
+      angle: t.angle,
+      reason: t.reason,
+      keywords: t.keywords,
+    }))
+}
+
+async function makePlan(mode: 'combine' | 'series'): Promise<void> {
+  const topics = selectedTopics()
+  if (topics.length < 2) {
+    ui.notify('请至少选择 2 个选题', true)
+    return
+  }
+  if (planning.value) return
+  planning.value = true
+  error.value = ''
+  try {
+    const body: {
+      topics: TopicPlanInput[]
+      mode: 'combine' | 'series'
+      parts?: number
+      industry?: string
+    } = { topics, mode, industry: result.value?.industry }
+    if (mode === 'series') body.parts = seriesParts.value
+    plan.value = await planTopics(body)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    planning.value = false
+  }
+}
+
+function usePlanTopic(): void {
+  const t = plan.value?.topic
+  if (!t) return
+  const notes = [
+    t.angle ? `切入角度：${t.angle}` : '',
+    t.reason ? `选题理由：${t.reason}` : '',
+    t.sourceTopics.length ? `合并自：\n${t.sourceTopics.map((x) => `- ${x}`).join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  ui.openNewTopic({
+    topic: t.title,
+    notes,
+    topicMeta: {
+      keywords: t.keywords || [],
+      type: 'hot',
+      framework: t.framework || '',
+    },
+  })
+}
+
+function useSeriesPart(index: number): void {
+  const p = plan.value?.series.find((x) => x.index === index)
+  if (!p) return
+  const notes = [p.angle ? `切入角度：${p.angle}` : '', p.reason ? `本篇定位：${p.reason}` : '']
+    .filter(Boolean)
+    .join('\n')
+  ui.openNewTopic({
+    topic: p.title,
+    notes,
+    topicMeta: { keywords: p.keywords || [], type: 'hot', framework: '' },
+  })
 }
 
 function sourcesOf(topic: SuggestedTopic): TopicSource[] {
@@ -225,6 +349,9 @@ function useTopic(topic: SuggestedTopic): void {
             <input v-model="includeHot" data-testid="include-hot" type="checkbox" />
             参考全网热榜
           </label>
+          <div v-if="historyText" class="rec-history-stats" data-testid="history-stats">
+            {{ historyText }}
+          </div>
         </section>
       </div>
 
@@ -243,7 +370,39 @@ function useTopic(topic: SuggestedTopic): void {
           没有找到可推荐的选题，换个行业或关键词试试。
         </div>
         <div v-else class="card" data-testid="topic-list">
-          <h3>{{ result.industry }} · 最新选题推荐</h3>
+          <div class="rec-hd">
+            <h3>{{ result.industry }} · 最新选题推荐</h3>
+            <div class="rec-actions">
+              <input
+                v-model.number="seriesParts"
+                class="rec-parts"
+                data-testid="series-parts"
+                type="number"
+                min="2"
+                max="8"
+                title="系列篇数"
+              />
+              <button
+                class="btn sm"
+                data-testid="series-topics"
+                :disabled="planning || selected.length < 2"
+                @click="makePlan('series')"
+              >
+                📚 拆成系列
+              </button>
+              <button
+                class="btn sm"
+                data-testid="combine-topics"
+                :disabled="planning || selected.length < 2"
+                @click="makePlan('combine')"
+              >
+                🧩 组合选题
+              </button>
+              <button class="btn sm" data-testid="shuffle-topics" @click="shuffle">
+                🔄 换一批
+              </button>
+            </div>
+          </div>
           <p class="desc" data-testid="topic-stats">
             {{ statsText }}
           </p>
@@ -256,6 +415,12 @@ function useTopic(topic: SuggestedTopic): void {
             >
               <div class="rec-hd">
                 <div class="rec-title">
+                  <input
+                    type="checkbox"
+                    :data-testid="`select-topic-${i}`"
+                    :checked="selected.includes(i)"
+                    @change="toggleSelect(i)"
+                  />
                   <span class="rec-type" :data-type="t.type || 'hot'">{{ typeLabel(t) }}</span>
                   {{ t.title }}
                   <span v-if="t.scores" class="rec-score" data-testid="topic-score">
@@ -329,6 +494,55 @@ function useTopic(topic: SuggestedTopic): void {
                 </div>
               </div>
             </div>
+          </div>
+          <div v-if="plan" class="rec-plan" data-testid="plan-result">
+            <template v-if="plan.mode === 'combine' && plan.topic">
+              <div class="rec-hd">
+                <h3>🧩 组合后的选题：{{ plan.topic.title }}</h3>
+                <button class="btn sm primary" data-testid="use-plan-topic" @click="usePlanTopic">
+                  用这个选题 →
+                </button>
+              </div>
+              <p v-if="plan.note" class="desc">{{ plan.note }}</p>
+              <div v-if="plan.topic.angle" class="rec-angle">
+                切入角度：{{ plan.topic.angle }}
+              </div>
+              <div v-if="plan.topic.reason" class="rec-reason">{{ plan.topic.reason }}</div>
+              <div v-if="plan.topic.framework" class="rec-meta">
+                <span>推荐框架：{{ plan.topic.framework }}</span>
+                <span>点击潜力：{{ plan.topic.clickPotential }}</span>
+                <span>工作量：{{ plan.topic.workload }}</span>
+              </div>
+              <div v-if="plan.topic.keywords.length" class="tags">
+                <span v-for="k in plan.topic.keywords" :key="k" class="tag">{{ k }}</span>
+              </div>
+            </template>
+            <template v-else>
+              <h3>📚 系列策划（{{ plan.series.length }} 篇）</h3>
+              <p v-if="plan.note" class="desc">{{ plan.note }}</p>
+              <div
+                v-for="p in plan.series"
+                :key="p.index"
+                class="rec-item"
+                data-testid="series-item"
+              >
+                <div class="rec-hd">
+                  <div class="rec-title">{{ p.index }}. {{ p.title }}</div>
+                  <button
+                    class="btn sm"
+                    :data-testid="`use-series-${p.index - 1}`"
+                    @click="useSeriesPart(p.index)"
+                  >
+                    用这个选题 →
+                  </button>
+                </div>
+                <div v-if="p.angle" class="rec-angle">切入角度：{{ p.angle }}</div>
+                <div v-if="p.reason" class="rec-reason">{{ p.reason }}</div>
+                <div v-if="p.keywords.length" class="tags">
+                  <span v-for="k in p.keywords" :key="k" class="tag">{{ k }}</span>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
       </div>

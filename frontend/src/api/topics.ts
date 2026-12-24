@@ -83,6 +83,7 @@ export interface TopicSuggestStats {
   candidates: number
   kept: number
   filteredBlacklist: number
+  filteredExcluded?: number
   filteredDuplicate: number
   hotClusters: number
   failedHotSources?: string[]
@@ -104,6 +105,23 @@ export interface TopicSuggestResult {
 export interface SuggestTopicsOptions {
   includeHot?: boolean
   limit?: number
+  exclude?: string[]
+}
+
+export interface TopicHistoryGroup {
+  framework?: string
+  type?: string
+  count: number
+  avgScore: number | null
+}
+
+export interface TopicHistoryStats {
+  totalProjects: number
+  withMeta: number
+  avgScore: number | null
+  byFramework: TopicHistoryGroup[]
+  byType: TopicHistoryGroup[]
+  topKeywords: { keyword: string; count: number }[]
 }
 
 export function suggestTopics(
@@ -113,6 +131,7 @@ export function suggestTopics(
   const body: Record<string, unknown> = { industry }
   if (options.includeHot !== undefined) body.includeHot = options.includeHot
   if (options.limit !== undefined) body.limit = options.limit
+  if (options.exclude && options.exclude.length) body.exclude = options.exclude
   return apiSend<TopicSuggestResult>('/topics/suggest', 'POST', body)
 }
 
@@ -122,4 +141,56 @@ export function getTopicProfile(): Promise<{ profile: TopicProfile }> {
 
 export function saveTopicProfile(profile: TopicProfile): Promise<{ profile: TopicProfile }> {
   return apiSend<{ profile: TopicProfile }>('/topics/profile', 'PUT', profile)
+}
+
+export function getTopicHistoryStats(): Promise<{ stats: TopicHistoryStats }> {
+  return apiGet<{ stats: TopicHistoryStats }>('/topics/history-stats')
+}
+
+export interface TopicPlanInput {
+  title: string
+  angle?: string
+  reason?: string
+  keywords?: string[]
+}
+
+export interface CombinedTopic {
+  title: string
+  titleCandidates: string[]
+  angle: string
+  angles: string[]
+  reason: string
+  keywords: string[]
+  framework: string
+  clickPotential: string
+  workload: string
+  outlinePreview: string[]
+  sourceTopics: string[]
+}
+
+export interface SeriesPart {
+  index: number
+  title: string
+  angle: string
+  reason: string
+  keywords: string[]
+  outlinePreview: string[]
+}
+
+export interface TopicPlanResult {
+  mode: 'combine' | 'series'
+  topic: CombinedTopic | null
+  series: SeriesPart[]
+  degraded: boolean
+  note: string
+  generatedAt: string
+}
+
+export function planTopics(body: {
+  topics: TopicPlanInput[]
+  mode: 'combine' | 'series'
+  parts?: number
+  industry?: string
+}): Promise<TopicPlanResult> {
+  return apiSend<TopicPlanResult>('/topics/plan', 'POST', body)
 }

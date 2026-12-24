@@ -179,24 +179,6 @@ test('main flow: create → research → outline → content → illustrate → 
   await expect(page.getByTestId('article-section').nth(2)).toContainText('新章节')
   await expect(page.getByTestId('workbench-title')).toHaveText(editedTitle)
 
-  // ---------- 正文评审（参考） ----------
-  // 评审卡片要等跑完才出现，没跑之前只有侧栏按钮
-  await expect(page.getByTestId('review-card')).toHaveCount(0)
-  await expect(page.getByTestId('run-review')).toHaveText('评审打分（参考）')
-  await page.getByTestId('run-review').click()
-  await expect(page.getByTestId('review-card')).toBeVisible()
-  await expect(page.getByTestId('review-score')).toHaveText('4')
-  await expect(page.getByTestId('run-review')).toHaveText('重新评审')
-  await expect(page.getByTestId('review-model')).toHaveText('ark / e2e-reviewer')
-  await expect(page.getByTestId('review-summary')).toContainText('整体及格')
-  await expect(page.getByTestId('review-dimension')).toHaveCount(2)
-  await expect(page.getByTestId('review-dimensions')).toContainText('自然度/人味')
-  await expect(page.getByTestId('review-strengths')).toContainText('开头切题')
-  await expect(page.getByTestId('review-issues')).toContainText('建议：补一个具体数字')
-  await expect(page.getByTestId('review-rules-title')).toContainText('规则检查')
-  await expect(page.getByTestId('review-rule-dashes')).toHaveClass(/ok/)
-  await expect(page.getByTestId('review-note')).toContainText('分数仅作参考')
-
   await page.getByTestId('next-illustrate').click()
   await expect(page.getByTestId('run-illustrate')).toBeVisible()
   await expect(page.getByTestId('step-tab-illustrate')).toHaveClass(/on/)
@@ -394,10 +376,10 @@ test('home lists recent projects and settings shows model/search/catalog details
   await expect(page.getByTestId('provider-delete-ark')).toBeDisabled()
 
   // 切换角色模型 → 写入临时配置并刷新侧栏健康状态
-  await page.getByTestId('role-model-reviewer').fill('e2e-reviewer-2')
-  await page.getByTestId('role-save-reviewer').click()
-  await expect(page.getByTestId('toast')).toHaveText('已切换 正文评审（参考打分）：ark / e2e-reviewer-2')
-  await expect(page.getByTestId('role-model-reviewer')).toHaveValue('e2e-reviewer-2')
+  await page.getByTestId('role-model-writer').fill('e2e-writer-2')
+  await page.getByTestId('role-save-writer').click()
+  await expect(page.getByTestId('toast')).toHaveText('已切换 正文写作：ark / e2e-writer-2')
+  await expect(page.getByTestId('role-model-writer')).toHaveValue('e2e-writer-2')
 
   // 测试供应商连通性（E2E 后端返回假模型列表，不触网）
   await page.getByTestId('provider-test-ark').click()

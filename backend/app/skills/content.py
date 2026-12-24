@@ -1,18 +1,15 @@
-"""正文步骤的 Skill：3000 字以内整篇生成，长文分节起草，生成后自动审读与修订。"""
+"""正文步骤的 Skill：3000 字以内整篇生成，长文分节起草，生成后不自动审读或修订。"""
 
 from __future__ import annotations
 
 from typing import Any
 
 from app.pipeline.content import (
-    CHECK_SYSTEM,
     FULL_SYSTEM,
     INTRO_SYSTEM,
     build_author_context,
-    build_check_prompt,
     build_content_prompt,
     build_intro_prompt,
-    build_revision_prompt,
     build_section_prompt,
 )
 from app.pipeline.content import SYSTEM as SECTION_SYSTEM
@@ -30,39 +27,21 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
     },
     {"key": "markdown", "label": "全文 Markdown", "type": "string"},
     {"key": "words", "label": "全文字数", "type": "number"},
-    {
-        "key": "editorial",
-        "label": "自动审读结果",
-        "type": "object",
-        "description": "score、critical、issues、inRange、passed、rounds、target",
-    },
 ]
 
 MANIFEST: dict[str, Any] = {
     "key": "content",
     "name": "生成正文",
-    "version": "1.1.0",
-    "description": "按大纲与参考素材撰写公众号正文：3000 字以内整篇生成，长文逐节起草；生成后用评审模型审读，未通过时最多修订两轮。",
+    "version": "1.2.0",
+    "description": "按大纲与参考素材撰写公众号正文：3000 字以内整篇生成，长文逐节起草；生成后不再自动审读或修订。",
     "step": "content",
     "runnable": True,
     "requires": ["outline"],
     "models": [
-        {"role": "writer", "purpose": "撰写正文、前言与修订稿"},
-        {"role": "reviewer", "purpose": "审读全文并给出必改问题"},
+        {"role": "writer", "purpose": "撰写正文与前言"},
     ],
     "outputs": OUTPUT_FIELDS,
 }
-
-CHECK_FIELDS = [
-    {"key": "intent", "label": "意图 0-100", "type": "number"},
-    {"key": "insight", "label": "深度 0-100", "type": "number"},
-    {"key": "voice", "label": "自然度 0-100", "type": "number"},
-    {"key": "logic", "label": "逻辑 0-100", "type": "number"},
-    {"key": "facts", "label": "事实 0-100", "type": "number"},
-    {"key": "role", "label": "角色一致性 0-100", "type": "number"},
-    {"key": "critical", "label": "是否严重问题", "type": "boolean"},
-    {"key": "issues", "label": "必改问题（最多 4 条）", "type": "string[]"},
-]
 
 
 def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
@@ -136,7 +115,6 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
 
     target = int(outline.get("targetWords") or 2000)
     base_outline = {**outline, "authorContext": context, "targetWords": target}
-    # 与 run_content 一致：无论长短篇，审读用的都是整篇素材提示词（在长文追加创作方向之前生成）
     content_prompt, valid = build_content_prompt(base_outline, research or {})
     if not research:
         warnings.append("没有资料产物：正文不会带入参考素材，也不会出现可用的 [n] 引用编号")
@@ -202,47 +180,13 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             f"分节写作模式：目标 {target} 字（>3000），共 {len(sections_spec)} 节，逐节生成后再写前言。"
         )
 
-    calls.append(
-        model_call(
-            "check",
-            "审读全文",
-            "reviewer",
-            system=CHECK_SYSTEM,
-            prompt=build_check_prompt(content_prompt, "（运行时填入本轮生成的完整正文 Markdown）"),
-            output_fields=CHECK_FIELDS,
-            note=(
-                "生成后自动审读，最多 3 次审读 / 2 轮修订；每轮按 90 分且无必改问题、字数在 90%-110% 内为通过。"
-                "程序还会确定性检查字数与越界 [n] 引用。"
-            ),
-        )
-    )
-    calls.append(
-        model_call(
-            "revise",
-            "按审读意见修订",
-            "writer",
-            system=FULL_SYSTEM,
-            prompt=build_revision_prompt(
-                content_prompt,
-                "（运行时填入当前稿 Markdown）",
-                "（运行时根据评审分数选择：针对问题局部润色 / 全文统稿 / 重写论证）",
-                ["（运行时填入审读返回的必改问题）"],
-            ),
-            output_fields=[
-                {"key": "intro", "label": "无标题前言", "type": "string"},
-                {"key": "sections", "label": "章节正文", "type": "array"},
-            ],
-            note="仅在审读未通过时触发，最多 2 轮；保留评审排名最高的一稿。",
-        )
-    )
-
     valid_preview = sorted(valid)
     notes_out.append(
         f"素材引用范围：{len(valid_preview)} 条可引用素材（{', '.join(f'[{i}]' for i in valid_preview[:12])}{'…' if len(valid_preview) > 12 else ''}）"
         if valid_preview
         else "没有可引用的资料编号，文中不得出现具体数据或直接引语。"
     )
-    notes_out.append(f"最终采用审读得分最高的一稿，字数目标 {target}。")
+    notes_out.append(f"字数目标 {target}，生成后直接返回正文，不自动审读或修订。")
 
     return build_preview(
         MANIFEST,

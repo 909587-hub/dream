@@ -238,3 +238,31 @@ def test_filter_and_rank_short_flag_and_zero_limit() -> None:
     kept2, stats2 = filter_and_rank(topics, profile, limit=0)
     assert kept2 == []
     assert stats2["kept"] == 0
+
+
+def test_filter_and_rank_excludes_previous_topics() -> None:
+    profile = TopicProfile()
+    topics = [
+        _topic(
+            "国产算力落地：从租赁价格看推理成本",
+            scores={"heat": 9, "relevance": 9, "angleValue": 9, "styleBonus": 0, "total": 9.0},
+        ),
+        _topic(
+            "端侧大模型的下一战",
+            scores={"heat": 8, "relevance": 8, "angleValue": 8, "styleBonus": 0, "total": 8.0},
+        ),
+        _topic(
+            "算力租赁价格新变化",
+            scores={"heat": 7, "relevance": 7, "angleValue": 7, "styleBonus": 0, "total": 7.0},
+        ),
+    ]
+    kept, stats = filter_and_rank(
+        topics, profile, exclude=["国产算力落地：从租赁价格看推理成本"], limit=10
+    )
+    titles = [t["title"] for t in kept]
+    assert "国产算力落地：从租赁价格看推理成本" not in titles
+    assert stats["filteredExcluded"] == 1
+    # 空/空白排除项不生效
+    kept2, stats2 = filter_and_rank(topics, profile, exclude=["  ", ""], limit=10)
+    assert len(kept2) == 3
+    assert stats2["filteredExcluded"] == 0

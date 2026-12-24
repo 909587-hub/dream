@@ -28,6 +28,12 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
         "description": "去重后的网页：标题、链接、站点、日期、摘要、所属角度",
     },
     {
+        "key": "images",
+        "label": "图片素材",
+        "type": "object[]",
+        "description": "从资料网页提取并校验过的原图，供配图与封面复用",
+    },
+    {
         "key": "digest.summary",
         "label": "资料概述",
         "type": "string",
@@ -68,8 +74,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "research",
     "name": "搜集资料",
-    "version": "1.1.0",
-    "description": "先让模型把选题拆成 4-6 个互补检索词，并发搜索并去重，再把检索结果归纳成结构化素材包（事实、引述、缺口）。",
+    "version": "1.2.0",
+    "description": "先让模型把选题拆成 4-6 个互补检索词，并发搜索并去重，再把检索结果归纳成结构化素材包（事实、引述、缺口），同时从资料网页提取校验配图素材。",
     "step": "research",
     "runnable": True,
     "requires": ["topic"],
@@ -202,6 +208,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         warnings=warnings,
         notes=[
             "检索角度由“规划检索方向”返回后才会确定；素材包提示词中的创作方向与检索结果均为运行时填入。",
+            "归纳素材包的同时会抓取资料网页中的图片并校验可用性，存入 images，供配图与封面步骤复用。",
             "若所有检索词都没有结果，会直接返回 degraded 状态和说明，不调用归纳模型。",
         ],
     )

@@ -64,14 +64,6 @@
       "api": "images",
       "size": "2048x1152",
       "watermark": false
-    },
-    "reviewer": {
-      "label": "正文评审（参考打分）",
-      "provider": "ark",
-      "model": "deepseek-v4-pro-ga-260813",
-      "api": "chat",
-      "temperature": 0.2,
-      "maxOutputTokens": 4000
     }
   },
   "search": {

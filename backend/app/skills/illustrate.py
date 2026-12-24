@@ -29,8 +29,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "illustrate",
     "name": "寻找/生成配图",
-    "version": "1.1.0",
-    "description": "逐节为文章配图：提取检索词并搜索新闻页/官网，抓取并校验图片，按规则打分；可选视觉审核；没有达标原图时可按章节生成 AI 示意图。",
+    "version": "1.2.0",
+    "description": "逐节为文章配图：优先复用资料搜集阶段提取的图片素材，再提取检索词并搜索新闻页/官网，抓取并校验图片，按规则打分；可选视觉审核；没有达标原图时可按章节生成 AI 示意图。",
     "step": "illustrate",
     "runnable": True,
     "requires": ["article"],
@@ -132,6 +132,16 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             required=False,
             summary=f"{len((research or {}).get('sources') or [])} 条资料可作为优先抓图页面",
             note="正文 [n] 引用与大纲 sourceIndexes 对应的页面会优先抓取图片",
+        ),
+        input_item(
+            "researchImages",
+            "资料图片素材",
+            "资料搜集产物",
+            None,
+            present=bool(research and research.get("images")),
+            required=False,
+            summary=f"{len((research or {}).get('images') or [])} 张资料图片会先参与本节候选与视觉审核",
+            note="资料阶段已校验的图片优先作为候选，未达阈值时再按检索词搜图；自定义检索词或直接生成时不使用",
         ),
     ]
 

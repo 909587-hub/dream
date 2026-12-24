@@ -11,6 +11,7 @@ const FIELD_LABELS: Record<string, string> = {
   thesis: '文章主线判断',
   audience: '目标读者',
   avoid: '避免方向',
+  counter: '反方观点',
   takeaway: '读者收获',
   title: '标题',
 }

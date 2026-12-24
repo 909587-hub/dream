@@ -10,17 +10,30 @@ import re
 from datetime import date
 from typing import Any
 
+from app.model_config import get_config
 from app.pipeline.common import noop, report
+from app.pipeline.illustrate import build_credit, hash_id
 from app.providers.llm import complete_json
+from app.providers.scrape import extract_images, host_of, probe_image
 from app.providers.search import search
 
-BRIEF_FIELDS = ("genre", "theme", "hook", "question", "thesis", "audience", "avoid", "takeaway")
+BRIEF_FIELDS = (
+    "genre",
+    "theme",
+    "hook",
+    "question",
+    "thesis",
+    "counter",
+    "audience",
+    "avoid",
+    "takeaway",
+)
 
 BRIEF_SYSTEM = """你是公众号主编，只规划文章，不设计搜索词。先读用户的补充要求，再看标题。公众号文章写事情本身、来龙去脉、背后原因和对读者的意义，不做资料核查或新闻调研。明确要求的分析对象和范围不可缩小、替换或扩大。标题中的人物、产品、热点和比喻只是入口，不能推定为分析对象。
 若标题是“某人称/宣布/曝出”这类新闻由头，文章核心应是这件事是什么、为什么发生、各方反应和对读者意味着什么；不要把文章写成“这个说法是否属实、来源是否可靠”的求证稿。事实核验是编辑流程，不是文章主线。若明确要求聚焦某个细分领域，则尊重该限定。
 若要求分析行业现状，theme 必须保留该行业全称，question、thesis、takeaway 都从行业层面出发，比较多种应用或参与者；不能改成某个工具的工作流、单一案例、人物考证或技术测评。
 比喻要联系选题背后的现实变化，不能擅自解释成字面行为。每项一句简洁中文。
-只返回 JSON：{"genre":"体裁（默认公众号文章，如事件解读/观点分析/行业观察）","theme":"文章主题与范围","hook":"切入的引子或场景","question":"读者真正关心的问题","thesis":"文章主线判断","audience":"目标读者","avoid":"避免方向","takeaway":"读者收获"}。"""
+只返回 JSON：{"genre":"体裁（默认公众号文章，如事件解读/观点分析/行业观察）","theme":"文章主题与范围","hook":"切入的引子或场景","question":"读者真正关心的问题","thesis":"文章主线判断","counter":"反方观点或需要回应的不同看法","audience":"目标读者","avoid":"避免方向","takeaway":"读者收获"}。"""
 
 
 def build_brief_prompt(topic: str, notes: str) -> tuple[str, str | None]:
@@ -63,7 +76,7 @@ async def preview_brief(topic: str, notes: str) -> dict[str, str]:
 
 ANGLE_SYSTEM = """你是公众号内容编辑。先从补充要求理解真正的创作目的，区分热点引子和文章主题，不要按字面解读比喻。
 再围绕核心问题设计4-6个互补检索词：优先查清事情本身的最新进展、关键细节、背景原因、当事方或相关人物的说法、对读者的影响和典型案例，可包含不同观点或反证；最多一组用于核实有争议的说法，不要把整组检索变成来源核查。
-只返回 JSON：{"brief":{"genre":"体裁","theme":"真正主题","hook":"切入点","question":"核心问题","thesis":"文章主线判断","audience":"目标读者","avoid":"避免方向","takeaway":"读者收获"},"angles":["检索词1","检索词2"]}
+只返回 JSON：{"brief":{"genre":"体裁","theme":"真正主题","hook":"切入点","question":"核心问题","thesis":"文章主线判断","counter":"反方观点或需要回应的不同看法","audience":"目标读者","avoid":"避免方向","takeaway":"读者收获"},"angles":["检索词1","检索词2"]}
 检索词要像真人搜索那样具体，可带时间限定，不要太长。"""
 
 DIGEST_SYSTEM = """你是公众号内容编辑。根据给定的检索结果，为选题整理一份写作素材包，不是核查报告。
@@ -94,6 +107,7 @@ BRIEF_LABELS = {
     "hook": "切入点",
     "question": "核心问题",
     "thesis": "文章主线判断",
+    "counter": "反方观点",
     "audience": "目标读者",
     "avoid": "避免方向",
     "takeaway": "读者收获",
@@ -153,6 +167,74 @@ async def _safe_search(query: str) -> dict[str, Any] | None:
         return await search(query, limit=8, intent="research")
     except Exception:  # noqa: BLE001 — 单个角度失败不影响整体
         return None
+
+
+async def _extract_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        imgs = await extract_images(page.get("url") or "", limit=4)
+    except Exception:  # noqa: BLE001 — 单页抓图失败不影响整体
+        return []
+    return [
+        {
+            **im,
+            "pageUrl": im.get("pageUrl") or page.get("url"),
+            "pageTitle": im.get("pageTitle") or page.get("title"),
+            "siteName": im.get("siteName") or page.get("site"),
+            "pageDate": page.get("date"),
+        }
+        for im in imgs
+    ]
+
+
+async def _probe_one(im: dict[str, Any], min_width: int) -> dict[str, Any] | None:
+    try:
+        p = await probe_image(im["imageUrl"], min_width=min_width)
+    except Exception:  # noqa: BLE001 — 探测失败直接淘汰
+        return None
+    return {**im, **p} if p.get("ok") else None
+
+
+async def collect_images(sources: list[dict[str, Any]], limit: int = 12) -> list[dict[str, Any]]:
+    """从资料网页中提取并校验图片，作为后续配图/封面的素材来源。"""
+    policy = get_config().imagePolicy
+    pages = [s for s in sources if s.get("url") and not s.get("placeholder")][:5]
+    if not pages:
+        return []
+
+    extracted = await asyncio.gather(*(_extract_for_page(page) for page in pages))
+    flat: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for imgs in extracted:
+        for im in imgs:
+            url = im.get("imageUrl")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            flat.append(im)
+
+    min_width = policy.minWidth or 600
+    probed = await asyncio.gather(*(_probe_one(im, min_width) for im in flat[: limit * 2]))
+
+    out: list[dict[str, Any]] = []
+    for im in probed:
+        if not im:
+            continue
+        candidate: dict[str, Any] = {
+            "id": hash_id(im["imageUrl"]),
+            "kind": "original",
+            "imageUrl": im["imageUrl"],
+            "pageUrl": im.get("pageUrl"),
+            "pageTitle": im.get("pageTitle"),
+            "pageDate": im.get("pageDate"),
+            "caption": im.get("caption") or im.get("pageTitle") or "",
+            "siteName": im.get("siteName") or host_of(im.get("pageUrl") or ""),
+        }
+        for key in ("width", "height", "bytes"):
+            if key in im:
+                candidate[key] = im[key]
+        candidate["credit"] = build_credit(candidate)
+        out.append(candidate)
+    return out[:limit]
 
 
 async def run_research(
@@ -224,6 +306,7 @@ async def run_research(
             "topic": topic,
             "angles": angles,
             "sources": [],
+            "images": [],
             "digest": None,
             "degraded": True,
             "note": "；".join(notes_out) or "所有检索角度均未返回结果",
@@ -231,10 +314,14 @@ async def run_research(
 
     await report(
         on_progress,
-        {"stage": "digest", "message": f"已获取 {len(sources)} 条资料，正在归纳要点…"},
+        {
+            "stage": "digest",
+            "message": f"已获取 {len(sources)} 条资料，正在归纳要点并收集配图素材…",
+        },
     )
 
     source_block = build_source_block(sources)
+    image_task = asyncio.create_task(collect_images(sources))
 
     digest: dict[str, Any]
     try:
@@ -266,11 +353,17 @@ async def run_research(
             "gaps": [f"资料归纳失败：{e}"],
         }
 
+    try:
+        images = await image_task
+    except Exception:  # noqa: BLE001 — 图片收集失败不影响资料产物
+        images = []
+
     return {
         "brief": brief,
         "topic": topic,
         "angles": angles,
         "sources": sources,
+        "images": images,
         "digest": digest,
         "degraded": degraded,
         "note": "；".join(notes_out),

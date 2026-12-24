@@ -51,6 +51,12 @@ function remove(position: number): void {
       <label>写作习惯<textarea v-model="draft.habits" maxlength="1000" rows="2"></textarea></label>
       <label>禁止事项<textarea v-model="draft.avoid" maxlength="1000" rows="2"></textarea></label>
       <label>自定义提示词<textarea v-model="draft.prompt" maxlength="3000" rows="3"></textarea></label>
+      <label>文风样例<textarea
+        v-model="draft.samples"
+        maxlength="2000"
+        rows="3"
+        placeholder="粘贴一段你喜欢的文字，模型只学它的语言风格，不照抄内容"
+      ></textarea></label>
       <div class="acts">
         <button class="btn primary">保存角色</button>
         <button class="btn" type="button" @click="draft = null">取消</button>

@@ -24,6 +24,7 @@ const author = ref(props.project.requirements.author ?? defaultAuthor())
 const research = computed(() => props.project.research)
 const fields = {
   theme: '文章主题', question: '读者真正关心的问题', hook: '切入的引子或场景', thesis: '文章主线判断',
+  counter: '反方观点或不同看法',
   genre: '文章类型（默认公众号文章）', audience: '目标读者', takeaway: '读者收获', avoid: '避免方向',
 }
 const brief = ref<Record<string, string>>({})

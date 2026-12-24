@@ -38,8 +38,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "cover",
     "name": "生成封面",
-    "version": "1.1.0",
-    "description": "先让文本模型读完正文提炼画面创意，再把创意、风格和文中真实原图一起交给图片模型生成 1-4 张封面变体；定稿后自动重排一次。",
+    "version": "1.2.0",
+    "description": "先让文本模型读完正文提炼画面创意，再把创意、风格、文中真实原图与资料图片素材一起交给图片模型生成 1-4 张封面变体；定稿后自动重排一次。",
     "step": "cover",
     "runnable": True,
     "requires": ["article"],
@@ -57,11 +57,12 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     illustrations = (
         arts.get("illustrations") if isinstance(arts.get("illustrations"), dict) else None
     )
+    research = arts.get("research") if isinstance(arts.get("research"), dict) else None
     raw = params.get("options")
     if not isinstance(raw, dict):
         raw = params
     settings = cover_settings(raw)
-    materials = pick_materials(illustrations) if settings["useMaterials"] else []
+    materials = pick_materials(illustrations, research) if settings["useMaterials"] else []
     count = settings["count"]
     count_display: int | float = int(count) if float(count).is_integer() else count
 
@@ -90,7 +91,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         input_item(
             "illustrations",
             "封面参考图",
-            "配图产物（仅真实原图）",
+            "配图产物（真实原图）+ 资料图片素材",
             materials,
             present=bool(materials),
             required=False,
@@ -103,7 +104,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
                     else "没有选中的真实原图，不会附带参考图"
                 )
             ),
-            note="AI 示意图和上传图不会作为参考图",
+            note="优先用文中选中的真实原图，不足时用资料搜集阶段保存的图片补齐；AI 示意图和上传图不会作为参考图",
         ),
         input_item(
             "options",

@@ -16,7 +16,6 @@ from app.pipeline import illustrate as illustrate_pipeline
 from app.pipeline import layout as layout_pipeline
 from app.pipeline import outline as outline_pipeline
 from app.pipeline import research as research_pipeline
-from app.pipeline import review as review_pipeline
 from app.pipeline.author import author_context
 from app.pipeline.common import report
 from app.pipeline.content import build_author_context
@@ -96,6 +95,7 @@ async def handle_illustrate(ctx: JobContext) -> dict[str, Any]:
         on_progress=ctx.emit,
         verify=ctx.params.get("verify", True),
         sources=(arts.get("research") or {}).get("sources"),
+        images=(arts.get("research") or {}).get("images"),
         previous=arts.get("illustrations"),
         options=ctx.params,
     )
@@ -116,6 +116,7 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
         arts.get("illustrations"),
         options,
         on_progress=ctx.emit,
+        research=arts.get("research"),
     )
 
     # 封面定了，若已排版则按新封面重排一次（保留原主题），让预览带上封面
@@ -141,28 +142,10 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
     return cover
 
 
-async def handle_review(ctx: JobContext) -> dict[str, Any]:
-    async with ctx.session_factory() as session:
-        project, arts = await _load(session, ctx.project_id)
-        context = author_context(project.requirements or {})
-    article = arts.get("article")
-    if not article:
-        raise ValueError("请先生成正文")
-    return await review_pipeline.run_review(
-        article,
-        outline={**(arts.get("outline") or {}), "authorContext": context}
-        if context
-        else arts.get("outline"),
-        research=arts.get("research"),
-        on_progress=ctx.emit,
-    )
-
-
 HANDLERS: dict[str, Any] = {
     "research": handle_research,
     "outline": handle_outline,
     "content": handle_content,
-    "review": handle_review,
     "illustrate": handle_illustrate,
     "cover": handle_cover,
 }

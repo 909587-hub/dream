@@ -172,7 +172,6 @@ def test_list_skills_manifest(client: TestClient) -> None:
         "illustrate",
         "layout",
         "cover",
-        "review",
     ]
     for skill in skills:
         assert skill["name"]
@@ -181,7 +180,6 @@ def test_list_skills_manifest(client: TestClient) -> None:
         assert isinstance(skill["outputs"], list) and skill["outputs"]
     by_key = {s["key"]: s for s in skills}
     assert by_key["layout"]["models"] == []
-    assert by_key["review"]["runnable"] is True
     assert by_key["topic"]["runnable"] is False
     assert "apiKey" not in res.text and "api_key" not in res.text
 
@@ -223,6 +221,7 @@ def test_topic_preview_shows_topic_notes_and_prompt(client: TestClient) -> None:
         "hook",
         "question",
         "thesis",
+        "counter",
         "audience",
         "avoid",
         "takeaway",
@@ -243,7 +242,17 @@ def test_research_preview_unconfirmed_and_confirmed(client: TestClient) -> None:
 
     confirmed = {
         key: "值"
-        for key in ("genre", "theme", "hook", "question", "thesis", "audience", "avoid", "takeaway")
+        for key in (
+            "genre",
+            "theme",
+            "hook",
+            "question",
+            "thesis",
+            "counter",
+            "audience",
+            "avoid",
+            "takeaway",
+        )
     }
     confirmed["theme"] = "AI 芯片产业"
     data2 = _preview(client, p["id"], "research", {"brief": confirmed})
@@ -283,20 +292,17 @@ def test_content_preview_short_mode(client: TestClient, register: Any) -> None:
     data = _preview(client, pid, "content")
     assert data["params"] == {"mode": "full", "targetWords": 2000}
     calls = data["calls"]
-    assert [c["key"] for c in calls] == ["write", "check", "revise"]
+    assert [c["key"] for c in calls] == ["write"]
     assert calls[0]["role"] == "writer"
     assert "公众号读者" in calls[0]["system"]
     assert "参考素材（按需取用，引用具体数据或原话时带 [n] 标注）：" in calls[0]["prompt"]
     assert "[0] 来源一" in calls[0]["prompt"]
+    assert "素材要点：\n- 事实一 [0]" in calls[0]["prompt"]
+    assert "某人：「原话」" not in calls[0]["prompt"]
+    assert "缺数据" not in calls[0]["prompt"]
     assert "原始选题：AI 芯片价格战背后的算力账" in calls[0]["prompt"]
-    assert calls[1]["role"] == "reviewer"
-    assert calls[1]["prompt"].startswith(calls[0]["prompt"])
-    assert "（运行时填入本轮生成的完整正文 Markdown）" in calls[1]["prompt"]
-    assert calls[2]["role"] == "writer"
-    assert "原稿：" in calls[2]["prompt"]
-    assert "修改建议：" in calls[2]["prompt"]
     assert any("素材引用范围：1 条" in n for n in data["notes"])
-    assert [o["key"] for o in data["outputs"]][-1] == "editorial"
+    assert [o["key"] for o in data["outputs"]][-1] == "words"
 
 
 def test_content_preview_long_mode_uses_section_prompt(client: TestClient, register: Any) -> None:
@@ -406,28 +412,3 @@ def test_cover_preview_unknown_style_warns(client: TestClient, register: Any) ->
     assert any("未知封面风格" in w for w in data["warnings"])
     assert any("没有选中的真实原图" in w for w in data["warnings"])
     assert data["params"]["count"] == 2
-
-
-def test_review_preview_shows_judge_prompt_and_rule_notes(
-    client: TestClient, register: Any
-) -> None:
-    pid = _seed(client, register, with_illustrations=True)
-    data = _preview(client, pid, "review")
-    assert [c["key"] for c in data["calls"]] == ["judge"]
-    call = data["calls"][0]
-    assert call["role"] == "reviewer"
-    assert "资深中文编辑" in call["system"]
-    assert "文章标题：算力账本" in call["prompt"]
-    assert "核心角度：成本结构决定降价空间" in call["prompt"]
-    assert "正文：\n" in call["prompt"]
-    assert "正文一 [0]" in call["prompt"]
-    assert any("8 项确定性规则检查" in n for n in data["notes"])
-    assert any("分数仅作参考" in n for n in data["notes"])
-
-
-def test_review_preview_missing_article(client: TestClient) -> None:
-    p = create_project(client)
-    data = _preview(client, p["id"], "review")
-    assert data["ready"] is False
-    assert data["calls"] == []
-    assert any("缺少输入：待评正文" in w for w in data["warnings"])

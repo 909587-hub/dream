@@ -1343,126 +1343,6 @@ label.check:has(input:disabled) {
   color: var(--sub);
 }
 
-/* ---------- 评审（参考） ---------- */
-.rv-head {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-top: 16px;
-}
-.rv-score {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--ac);
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.rv-total {
-  font-size: 13px;
-  color: var(--sub);
-}
-.rv-model {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--sub);
-  font-family: var(--mono);
-}
-.rv-dims {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-.rv-dim {
-  display: grid;
-  grid-template-columns: 128px 140px 38px 1fr;
-  gap: 10px;
-  align-items: center;
-  font-size: 12.5px;
-}
-.rv-lbl {
-  color: var(--sub);
-}
-.rv-bar {
-  height: 6px;
-  border-radius: 4px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  overflow: hidden;
-}
-.rv-bar i {
-  display: block;
-  height: 100%;
-  background: var(--ac);
-  border-radius: 4px;
-}
-.rv-dim b {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.rv-reason {
-  color: var(--sub);
-  line-height: 1.6;
-}
-.rv-issues {
-  display: grid;
-  gap: 8px;
-  margin-top: 6px;
-}
-.rv-issue {
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 9px 11px;
-  font-size: 12.5px;
-  line-height: 1.7;
-  background: var(--panel-soft);
-}
-.rv-quote {
-  color: var(--sub);
-  font-style: italic;
-}
-.rv-sug {
-  color: var(--ac);
-}
-.rv-rules {
-  display: grid;
-  gap: 4px;
-  margin-top: 6px;
-}
-.rv-rule {
-  display: flex;
-  gap: 8px;
-  font-size: 12.5px;
-  line-height: 1.7;
-  padding: 4px 0;
-}
-.rv-rule + .rv-rule {
-  border-top: 1px dashed var(--line);
-}
-.rv-ic {
-  flex: none;
-  width: 16px;
-  text-align: center;
-  font-weight: 700;
-}
-.rv-rule.ok .rv-ic {
-  color: var(--ok);
-}
-.rv-rule.warn .rv-ic {
-  color: var(--warn);
-}
-.rv-rt {
-  font-weight: 550;
-}
-.rv-rd,
-.rv-ex {
-  color: var(--sub);
-  font-size: 12px;
-}
-.rv-ex {
-  margin: 3px 0 0;
-  padding-left: 18px;
-}
-
 /* ---------- 模型管理 ---------- */
 .sheet .desc code,
 .card .desc code {
@@ -1713,9 +1593,6 @@ label.check:has(input:disabled) {
   .mm-grid {
     grid-template-columns: 1fr;
   }
-  .rv-dim {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 
 /* ---------- 选题偏好与评分卡片 ---------- */
@@ -1830,4 +1707,26 @@ label.check:has(input:disabled) {
 .check-line input[type='checkbox'] {
   width: auto;
   margin: 0;
+}
+
+.rec-history-stats {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rec-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rec-parts {
+  width: 52px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.rec-plan {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border, #e5e7eb);
 }

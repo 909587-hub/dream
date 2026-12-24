@@ -93,7 +93,6 @@ def _build_detail(project: Project, arts: dict[str, Any]) -> dict[str, Any]:
         "updatedAt": iso(project.updated_at),
         "step": _step_count(fields),
         **fields,
-        "review": arts.get("review"),
     }
 
 
