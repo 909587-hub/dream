@@ -9,13 +9,22 @@ import asyncio
 import re
 from datetime import date
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from app.model_config import get_config
 from app.pipeline.common import noop, report
 from app.pipeline.illustrate import build_credit, hash_id
+from app.providers.image import ext_for_content_type, save_asset_bytes
 from app.providers.llm import complete_json
-from app.providers.scrape import extract_images, host_of, probe_image
+from app.providers.scrape import fetch_image, fetch_page, host_of
 from app.providers.search import search
+
+MAX_RESEARCH_IMAGES = 20
+IMAGES_PER_PAGE = 4
+FETCH_CONCURRENCY = 6
+IMAGE_CONCURRENCY = 4
+DIGEST_CONTENT_CHARS = 1500
+DIGEST_TOTAL_CHARS = 24000
 
 BRIEF_FIELDS = (
     "genre",
@@ -137,14 +146,103 @@ def build_angle_prompt(
     return ANGLE_SYSTEM, f"选题：{topic}{f'\n补充要求：{notes}' if notes else ''}"
 
 
+TRACKING_QUERY_KEYS = {
+    "spm",
+    "from",
+    "source",
+    "ref",
+    "referrer",
+    "fbclid",
+    "gclid",
+    "yclid",
+    "mc_cid",
+    "mc_eid",
+    "share",
+    "share_token",
+}
+
+
+def canonical_url_key(url: str) -> str:
+    """用于去重的 URL 归一化：忽略协议、www、默认端口、锚点、末尾斜杠与跟踪参数。
+
+    保留有意义的查询参数（如 ?id=123），避免把不同文章误判为重复。
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return re.sub(r"[#?].*$", "", raw).lower()
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return re.sub(r"[#?].*$", "", raw).lower()
+    host = parts.hostname.lower().removeprefix("www.")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port and port not in (80, 443):
+        host = f"{host}:{port}"
+    path = (parts.path or "").rstrip("/")
+    query: list[tuple[str, str]] = []
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        lower = key.lower()
+        if lower.startswith("utm") or lower in TRACKING_QUERY_KEYS or lower.startswith("share_"):
+            continue
+        query.append((key, value))
+    qs = urlencode(sorted(query)) if query else ""
+    return f"{host}{path}{f'?{qs}' if qs else ''}"
+
+
+def _title_key(title: str) -> str:
+    return re.sub(r"[\W_]+", "", (title or "").lower())
+
+
+def dedupe_hits(
+    sources: list[dict[str, Any]], hits: list[dict[str, Any]], angle: str
+) -> list[dict[str, Any]]:
+    """按 URL 与标题去重；URL 保留首次出现的原始写法。"""
+    seen_urls = {canonical_url_key(s.get("url") or "") for s in sources}
+    seen_titles = {
+        _title_key(s.get("title") or "")
+        for s in sources
+        if len(_title_key(s.get("title") or "")) >= 8
+    }
+    out: list[dict[str, Any]] = []
+    for h in hits:
+        url = h.get("url") or ""
+        key = canonical_url_key(url)
+        title_key = _title_key(h.get("title") or "")
+        if not key or key in seen_urls:
+            continue
+        if len(title_key) >= 8 and title_key in seen_titles:
+            continue
+        seen_urls.add(key)
+        if len(title_key) >= 8:
+            seen_titles.add(title_key)
+        out.append({**h, "angle": angle, "index": len(sources) + len(out)})
+    return out
+
+
 def build_source_block(sources: list[dict[str, Any]]) -> str:
-    return "\n\n".join(
-        f"[{i}] {s.get('title')}\n"
-        f"    站点：{s.get('site')}{f' | {s.get("date")}' if s.get('date') else ''}\n"
-        f"    链接：{s.get('url')}\n"
-        f"    摘要：{s.get('snippet')}"
-        for i, s in enumerate(sources)
-    )
+    blocks: list[str] = []
+    budget = DIGEST_TOTAL_CHARS
+    for i, s in enumerate(sources):
+        date = f" | {s.get('date')}" if s.get("date") else ""
+        lines = [
+            f"[{i}] {s.get('title')}",
+            f"    站点：{s.get('site')}{date}",
+            f"    链接：{s.get('url')}",
+            f"    摘要：{s.get('snippet')}",
+        ]
+        content = str(s.get("content") or "").strip()
+        if content and budget > 0:
+            excerpt = content[: min(DIGEST_CONTENT_CHARS, budget)]
+            budget -= len(excerpt)
+            suffix = "…（全文已保存）" if len(content) > len(excerpt) else ""
+            lines.append(f"    正文：{excerpt}{suffix}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def build_digest_prompt(
@@ -169,10 +267,159 @@ async def _safe_search(query: str) -> dict[str, Any] | None:
         return None
 
 
-async def _extract_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:
+async def _fetch_source(page: dict[str, Any]) -> dict[str, Any]:
+    if page.get("placeholder"):
+        return {"ok": False, "skipped": True, "reason": "占位资料，跳过抓取"}
+    url = page.get("url") or ""
+    if not url:
+        return {"ok": False, "skipped": True, "reason": "缺少链接"}
     try:
-        imgs = await extract_images(page.get("url") or "", limit=4)
+        return await fetch_page(url, image_limit=IMAGES_PER_PAGE)
+    except Exception as e:  # noqa: BLE001 — 单页抓取失败不影响整体
+        return {"ok": False, "reason": str(e) or type(e).__name__}
+
+
+async def fetch_pages(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """并发抓取每篇资料的整页正文与配图候选。"""
+    sem = asyncio.Semaphore(FETCH_CONCURRENCY)
+
+    async def one(page: dict[str, Any]) -> dict[str, Any]:
+        async with sem:
+            return await _fetch_source(page)
+
+    return await asyncio.gather(*(one(s) for s in sources))
+
+
+def apply_fetch_result(source: dict[str, Any], res: dict[str, Any]) -> None:
+    if res.get("skipped"):
+        source["content"] = ""
+        source["contentStatus"] = "skipped"
+        source["contentError"] = res.get("reason") or ""
+        return
+    text = str(res.get("text") or "").strip()
+    source["content"] = text
+    if res.get("ok"):
+        if not text:
+            source["contentStatus"] = "empty"
+            source["contentError"] = "未提取到正文"
+            return
+        source["contentStatus"] = "ok"
+        source["contentLength"] = int(res.get("textLength") or len(text))
+        source["contentTruncated"] = bool(res.get("truncated"))
+        if res.get("url"):
+            source["finalUrl"] = res["url"]
+        if not source.get("site") and res.get("siteName"):
+            source["site"] = res["siteName"]
+    else:
+        source["contentStatus"] = "failed"
+        source["contentError"] = str(res.get("reason") or "抓取失败")
+
+
+async def _save_one_image(
+    im: dict[str, Any], source_index: int, min_width: int
+) -> dict[str, Any] | None:
+    remote = im.get("imageUrl") or ""
+    if not remote:
+        return None
+    try:
+        p = await fetch_image(remote, min_width=min_width)
+    except Exception:  # noqa: BLE001 — 下载失败直接淘汰
+        return None
+    if not p.get("ok"):
+        return None
+    local = ""
+    data = p.get("data") or b""
+    if data:
+        try:
+            name = f"research-{hash_id(remote)}"
+            local = save_asset_bytes(name, data, ext_for_content_type(p.get("contentType", "")))
+        except Exception:  # noqa: BLE001 — 落盘失败退回远程地址
+            local = ""
+    candidate: dict[str, Any] = {
+        "id": hash_id(remote),
+        "kind": "original",
+        "imageUrl": local or remote,
+        "remoteUrl": remote,
+        "saved": bool(local),
+        "sourceIndex": source_index,
+        "pageUrl": im.get("pageUrl"),
+        "pageTitle": im.get("pageTitle"),
+        "pageDate": im.get("pageDate"),
+        "caption": im.get("caption") or im.get("pageTitle") or "",
+        "siteName": im.get("siteName") or host_of(im.get("pageUrl") or ""),
+    }
+    for key in ("width", "height", "bytes"):
+        if key in p:
+            candidate[key] = p[key]
+        elif key in im:
+            candidate[key] = im[key]
+    candidate["credit"] = build_credit(candidate)
+    return candidate
+
+
+async def collect_images(
+    sources: list[dict[str, Any]],
+    fetched: list[dict[str, Any]] | None = None,
+    limit: int = MAX_RESEARCH_IMAGES,
+) -> list[dict[str, Any]]:
+    """保存资料网页中的配图到本地 assets，供后续配图/封面复用。
+
+    fetched 为与 sources 对齐的 fetch_page 结果；缺省时重新抓取前 5 篇。
+    """
+    policy = get_config().imagePolicy
+    pages = [s for s in sources if s.get("url") and not s.get("placeholder")][:5]
+    if fetched is None and not pages:
+        return []
+
+    flat: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if fetched is not None:
+        for src_idx, (source, res) in enumerate(zip(sources, fetched, strict=True)):
+            if not res or not res.get("ok"):
+                continue
+            for im in res.get("images") or []:
+                url = im.get("imageUrl")
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                flat.append(
+                    {
+                        **im,
+                        "pageUrl": im.get("pageUrl") or source.get("url"),
+                        "pageTitle": im.get("pageTitle") or source.get("title"),
+                        "siteName": im.get("siteName") or source.get("site"),
+                        "pageDate": source.get("date"),
+                        "_sourceIndex": src_idx,
+                    }
+                )
+    else:
+        extracted = await asyncio.gather(*(_fetch_for_page(page) for page in pages))
+        for src_idx, res in enumerate(extracted):
+            for im in res:
+                url = im.get("imageUrl")
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                flat.append({**im, "_sourceIndex": src_idx})
+
+    candidates = flat[: limit * 2]
+    min_width = policy.minWidth or 600
+    sem = asyncio.Semaphore(IMAGE_CONCURRENCY)
+
+    async def one(im: dict[str, Any]) -> dict[str, Any] | None:
+        async with sem:
+            return await _save_one_image(im, im.get("_sourceIndex") or 0, min_width)
+
+    saved = await asyncio.gather(*(one(im) for im in candidates))
+    return [im for im in saved if im][:limit]
+
+
+async def _fetch_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        res = await fetch_page(page.get("url") or "", image_limit=IMAGES_PER_PAGE)
     except Exception:  # noqa: BLE001 — 单页抓图失败不影响整体
+        return []
+    if not res.get("ok"):
         return []
     return [
         {
@@ -182,59 +429,8 @@ async def _extract_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:
             "siteName": im.get("siteName") or page.get("site"),
             "pageDate": page.get("date"),
         }
-        for im in imgs
+        for im in res.get("images") or []
     ]
-
-
-async def _probe_one(im: dict[str, Any], min_width: int) -> dict[str, Any] | None:
-    try:
-        p = await probe_image(im["imageUrl"], min_width=min_width)
-    except Exception:  # noqa: BLE001 — 探测失败直接淘汰
-        return None
-    return {**im, **p} if p.get("ok") else None
-
-
-async def collect_images(sources: list[dict[str, Any]], limit: int = 12) -> list[dict[str, Any]]:
-    """从资料网页中提取并校验图片，作为后续配图/封面的素材来源。"""
-    policy = get_config().imagePolicy
-    pages = [s for s in sources if s.get("url") and not s.get("placeholder")][:5]
-    if not pages:
-        return []
-
-    extracted = await asyncio.gather(*(_extract_for_page(page) for page in pages))
-    flat: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for imgs in extracted:
-        for im in imgs:
-            url = im.get("imageUrl")
-            if not url or url in seen:
-                continue
-            seen.add(url)
-            flat.append(im)
-
-    min_width = policy.minWidth or 600
-    probed = await asyncio.gather(*(_probe_one(im, min_width) for im in flat[: limit * 2]))
-
-    out: list[dict[str, Any]] = []
-    for im in probed:
-        if not im:
-            continue
-        candidate: dict[str, Any] = {
-            "id": hash_id(im["imageUrl"]),
-            "kind": "original",
-            "imageUrl": im["imageUrl"],
-            "pageUrl": im.get("pageUrl"),
-            "pageTitle": im.get("pageTitle"),
-            "pageDate": im.get("pageDate"),
-            "caption": im.get("caption") or im.get("pageTitle") or "",
-            "siteName": im.get("siteName") or host_of(im.get("pageUrl") or ""),
-        }
-        for key in ("width", "height", "bytes"):
-            if key in im:
-                candidate[key] = im[key]
-        candidate["credit"] = build_credit(candidate)
-        out.append(candidate)
-    return out[:limit]
 
 
 async def run_research(
@@ -279,9 +475,8 @@ async def run_research(
 
     results = await asyncio.gather(*(_safe_search(q) for q in angles))
 
-    # 按 URL 去重，保留首次出现顺序
+    # 先按 URL/标题去重，保留首次出现顺序
     sources: list[dict[str, Any]] = []
-    seen: set[str] = set()
     degraded = False
     notes_out: dict[str, None] = {}
 
@@ -292,13 +487,7 @@ async def run_research(
             degraded = True
         if res.get("note"):
             notes_out.setdefault(str(res["note"]), None)
-        for h in res.get("hits") or []:
-            url = h.get("url") or ""
-            key = re.sub(r"[#?].*$", "", url)
-            if key in seen:
-                continue
-            seen.add(key)
-            sources.append({**h, "angle": angles[i], "index": len(sources)})
+        sources.extend(dedupe_hits(sources, res.get("hits") or [], angles[i]))
 
     if not sources:
         return {
@@ -315,13 +504,25 @@ async def run_research(
     await report(
         on_progress,
         {
+            "stage": "fetch",
+            "message": f"已去重得到 {len(sources)} 篇资料，正在抓取全文与配图…",
+        },
+    )
+    fetched = await fetch_pages(sources)
+    for source, res in zip(sources, fetched, strict=True):
+        apply_fetch_result(source, res)
+    ok_pages = sum(1 for s in sources if s.get("contentStatus") == "ok")
+
+    await report(
+        on_progress,
+        {
             "stage": "digest",
-            "message": f"已获取 {len(sources)} 条资料，正在归纳要点并收集配图素材…",
+            "message": f"已保存 {ok_pages}/{len(sources)} 篇资料全文，正在归纳要点并保存配图素材…",
         },
     )
 
     source_block = build_source_block(sources)
-    image_task = asyncio.create_task(collect_images(sources))
+    image_task = asyncio.create_task(collect_images(sources, fetched))
 
     digest: dict[str, Any]
     try:

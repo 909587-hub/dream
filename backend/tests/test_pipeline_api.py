@@ -160,10 +160,11 @@ def test_put_outline_normalizes_and_invalidates_downstream(
     proj = res.json()["project"]
     assert proj["outline"] == {
         "title": "新大纲",
+        "titleCandidates": [],
         "subtitle": "",
+        "endingQuestion": "",
         "angle": "",
         "audience": "",
-        "tone": "",
         "targetWords": 500,
         "sections": [
             {

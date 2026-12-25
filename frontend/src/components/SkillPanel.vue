@@ -4,7 +4,10 @@ import { listSkillRuns, previewSkill } from '../api/skills'
 import SkillSnapshotView from './SkillSnapshotView.vue'
 import { useJobStore } from '../stores/job'
 import { useSkillStore } from '../stores/skill'
+import { defaultAuthor } from '../utils/authors'
 import type { Project, SkillPreview, SkillRun, StepKey } from '../types/project'
+
+const AUTHOR_SKILLS: ReadonlySet<string> = new Set(['research', 'outline', 'content'])
 
 const SKILLS_BY_STEP: Record<StepKey, string[]> = {
   topic: ['topic'],
@@ -84,7 +87,10 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const data = await previewSkill(props.project.id, activeKey.value, params.value)
+    const previewParams = AUTHOR_SKILLS.has(activeKey.value)
+      ? { ...params.value, author: defaultAuthor() }
+      : params.value
+    const data = await previewSkill(props.project.id, activeKey.value, previewParams)
     if (id !== seq) return
     preview.value = data
   } catch (e) {

@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.pipeline.author import author_context
+from app.pipeline.author import author_context, with_author_override
+from app.pipeline.materials import content_source_indexes
 from app.pipeline.outline import SYSTEM, build_outline_prompt
 from app.skills.base import build_preview, input_item, model_call
 
 OUTPUT_FIELDS: list[dict[str, str]] = [
     {"key": "title", "label": "文章标题", "type": "string"},
+    {"key": "titleCandidates", "label": "标题候选", "type": "array"},
     {"key": "subtitle", "label": "副标题 / 导语", "type": "string"},
+    {"key": "endingQuestion", "label": "结尾提问", "type": "string"},
     {"key": "angle", "label": "全文主线", "type": "string"},
     {"key": "audience", "label": "目标读者", "type": "string"},
-    {"key": "tone", "label": "语言风格", "type": "string"},
     {"key": "targetWords", "label": "目标字数", "type": "number"},
     {
         "key": "sections",
@@ -26,8 +28,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "outline",
     "name": "生成大纲",
-    "version": "1.1.0",
-    "description": "把选题、创作方向、写作要求与资料包交给大纲模型，产出标题、主线、章节结构和每节字数预算；生成后可手动编辑。",
+    "version": "1.3.0",
+    "description": "把选题、创作方向、写作要求与资料正文交给大纲模型，产出标题与标题候选、结尾提问、主线、章节结构和每节字数预算；文风只读取作者档案，生成后可手动编辑。",
     "step": "outline",
     "runnable": True,
     "requires": ["research"],
@@ -37,10 +39,9 @@ MANIFEST: dict[str, Any] = {
 
 
 def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    del params
     topic = str(getattr(project, "topic", "") or "")
     notes = str(getattr(project, "notes", "") or "")
-    requirements = dict(getattr(project, "requirements", None) or {})
+    requirements = with_author_override(getattr(project, "requirements", None), params)
     if notes:
         requirements["notes"] = notes
     research = arts.get("research") if isinstance(arts.get("research"), dict) else None
@@ -50,17 +51,10 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     research_value: Any = None
     research_summary = "尚未搜集资料"
     if research:
-        digest = research.get("digest") or {}
         sources = research.get("sources") or []
-        facts = digest.get("facts") or []
-        quotes = digest.get("quotes") or []
+        with_content = content_source_indexes(research)
         research_value = {
             "brief": research.get("brief"),
-            "digest": {
-                "summary": digest.get("summary") or "",
-                "facts": facts,
-                "quotes": quotes,
-            },
             "sources": [
                 {
                     "index": i,
@@ -68,16 +62,22 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
                     "site": s.get("site"),
                     "date": s.get("date") or "",
                     "url": s.get("url"),
+                    "contentLength": len(str(s.get("content") or "").strip()),
+                    "contentStatus": s.get("contentStatus") or "",
                 }
                 for i, s in enumerate(sources)
             ],
         }
         research_summary = (
-            f"{len(sources)} 条资料 · {len(facts)} 条事实 · {len(quotes)} 条引述"
+            f"{len(sources)} 条资料 · {len(with_content)} 条含正文"
             f" · {'含已确认创作方向' if research.get('brief') else '未确认创作方向'}"
         )
 
-    requirements_summary = f"目标约 {requirements.get('words', 2000)} 字 · 文风：{requirements.get('style') or '专业、克制、有信息密度'}"
+    author = requirements.get("author") or {}
+    author_name = author.get("name") if isinstance(author, dict) else ""
+    requirements_summary = f"目标约 {requirements.get('words', 2000)} 字" + (
+        f" · 作者：{author_name}" if author_name else " · 未设置作者"
+    )
     inputs = [
         input_item(
             "topic", "原始选题", "项目信息", topic, required=True, summary=f"{len(topic)} 字"
@@ -85,10 +85,9 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         input_item(
             "requirements",
             "写作要求",
-            "项目设置（目标字数 / 语言风格 / 额外要求 / 作者设定）",
+            "项目设置（目标字数 / 额外要求 / 作者设定）",
             {
                 "words": requirements.get("words", 2000),
-                "style": requirements.get("style") or "",
                 "extra": requirements.get("extra") or "",
                 "notes": notes,
                 "author": requirements.get("author"),
@@ -100,12 +99,12 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         input_item(
             "research",
             "资料包",
-            "上一步产物：资料搜集",
+            "上一步产物：资料搜集（使用保存的网页正文，不使用摘要归纳）",
             research_value,
             present=bool(research),
             required=False,
             summary=research_summary,
-            note="资料包按需取舍，不是文章目录；完整素材见下方提示词",
+            note="资料正文按需取舍，不是文章目录；完整素材见下方提示词",
         ),
     ]
     calls = [
@@ -117,10 +116,11 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             prompt=prompt,
             output_fields=[
                 {"key": "title", "label": "文章标题", "type": "string"},
+                {"key": "titleCandidates", "label": "标题候选", "type": "array"},
                 {"key": "subtitle", "label": "副标题 / 导语", "type": "string"},
+                {"key": "endingQuestion", "label": "结尾提问", "type": "string"},
                 {"key": "angle", "label": "全文主线", "type": "string"},
                 {"key": "audience", "label": "目标读者", "type": "string"},
-                {"key": "tone", "label": "语言风格", "type": "string"},
                 {"key": "sections", "label": "章节列表", "type": "array"},
             ],
         )
@@ -136,5 +136,8 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         calls=calls,
         warnings=warnings,
         params={"words": requirements.get("words", 2000)},
-        notes=["生成后的章节 id 会按 s1、s2…重新编号，字数预算会被补齐和归一化。"],
+        notes=[
+            "文风只来自作者档案（语言风格 / 写作习惯 / 禁止事项 / 创作偏好 / 文风样例），不再读取项目 style 或大纲 tone。",
+            "生成后的章节 id 会按 s1、s2…重新编号，字数预算会被补齐和归一化。",
+        ],
     )

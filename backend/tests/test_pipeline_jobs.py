@@ -72,7 +72,7 @@ def test_handler_outline_emits_progress_and_uses_requirements(
         json={
             "topic": "选题",
             "notes": "聚焦决策",
-            "requirements": {"words": 3000, "style": "轻松", "extra": "多图表"},
+            "requirements": {"words": 3000, "extra": "多图表"},
         },
     )
     pid = res.json()["project"]["id"]
@@ -82,13 +82,117 @@ def test_handler_outline_emits_progress_and_uses_requirements(
     assert called == {
         "topic": "选题",
         "research": None,
-        "requirements": {"words": 3000, "style": "轻松", "extra": "多图表", "notes": "聚焦决策"},
+        "requirements": {"words": 3000, "extra": "多图表", "notes": "聚焦决策"},
     }
     events = parse_sse(client.get(f"/api/jobs/{job_id}/events").text)
     assert [e["event"] for e in events] == ["progress", "done"]
     assert events[0]["data"] == {"stage": "outline", "message": "正在生成大纲…"}
     detail = client.get(f"/api/projects/{pid}").json()["project"]
     assert detail["outline"] == {"title": "大纲标题", "sections": []}
+
+
+def test_handler_outline_uses_author_override_from_step_params(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    called: dict[str, Any] = {}
+
+    async def fake_run_outline(topic: str, research: Any, requirements: Any) -> dict:
+        called.update(requirements=requirements)
+        return {"title": "大纲标题", "sections": []}
+
+    monkeypatch.setattr(handlers_mod.outline_pipeline, "run_outline", fake_run_outline)
+
+    old_author = {"name": "旧角色", "style": "旧风格"}
+    new_author = {"name": "科技记者", "style": "准确、克制、简洁"}
+    p = client.post(
+        "/api/projects",
+        json={
+            "topic": "选题",
+            "requirements": {"words": 3000, "author": old_author},
+        },
+    ).json()["project"]
+    job_id = client.post(
+        f"/api/projects/{p['id']}/steps/outline", json={"author": new_author}
+    ).json()["job_id"]
+    wait_job(client, job_id, ("succeeded",))
+
+    assert called["requirements"]["author"] == new_author
+    assert called["requirements"]["words"] == 3000
+
+
+def test_handler_research_uses_author_override_from_step_params(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    called: dict[str, Any] = {}
+
+    async def fake_run_research(topic: str, notes: str = "", on_progress: Any = None) -> dict:
+        called["notes"] = notes
+        return {"topic": topic, "sources": [], "digest": None, "degraded": True, "note": ""}
+
+    monkeypatch.setattr(handlers_mod.research_pipeline, "run_research", fake_run_research)
+
+    old_author = {"name": "旧角色", "style": "旧风格"}
+    new_author = {"name": "科技记者", "style": "准确、克制、简洁"}
+    p = client.post(
+        "/api/projects",
+        json={"topic": "AI 芯片", "requirements": {"author": old_author}},
+    ).json()["project"]
+    job_id = client.post(
+        f"/api/projects/{p['id']}/steps/research", json={"author": new_author}
+    ).json()["job_id"]
+    wait_job(client, job_id, ("succeeded",))
+
+    assert "创作角色：科技记者" in called["notes"]
+    assert "语言风格：准确、克制、简洁" in called["notes"]
+    assert "旧风格" not in called["notes"]
+
+
+def test_handler_content_uses_author_override_from_step_params(
+    client: TestClient, monkeypatch: Any, register: Any
+) -> None:
+    called: dict[str, Any] = {}
+
+    async def fake_run_content(outline: Any, research: Any, on_progress: Any = None) -> dict:
+        called.update(outline=outline)
+        return {"title": outline["title"], "sections": [], "markdown": "", "words": 0}
+
+    monkeypatch.setattr(handlers_mod.content_pipeline, "run_content", fake_run_content)
+
+    old_author = {"name": "旧角色", "style": "旧风格"}
+    new_author = {"name": "科技记者", "style": "准确、克制、简洁"}
+    p = client.post(
+        "/api/projects",
+        json={"topic": "合并谈判", "requirements": {"author": old_author}},
+    ).json()["project"]
+
+    async def research_handler(ctx: Any) -> dict:
+        return {"sources": []}
+
+    async def outline_handler(ctx: Any) -> dict:
+        return {"title": "T", "sections": [{"id": "s1", "heading": "H"}]}
+
+    register("research", research_handler)
+    register("outline", outline_handler)
+    wait_job(
+        client,
+        client.post(f"/api/projects/{p['id']}/steps/research", json={}).json()["job_id"],
+        ("succeeded",),
+    )
+    wait_job(
+        client,
+        client.post(f"/api/projects/{p['id']}/steps/outline", json={}).json()["job_id"],
+        ("succeeded",),
+    )
+
+    job_id = client.post(
+        f"/api/projects/{p['id']}/steps/content", json={"author": new_author}
+    ).json()["job_id"]
+    wait_job(client, job_id, ("succeeded",))
+
+    context = called["outline"]["authorContext"]
+    assert "创作角色：科技记者" in context
+    assert "语言风格：准确、克制、简洁" in context
+    assert "旧风格" not in context
 
 
 def test_handler_content_requires_outline(client: TestClient) -> None:

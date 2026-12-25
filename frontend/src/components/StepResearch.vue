@@ -14,6 +14,23 @@ const digest = computed(() => research.value?.digest ?? null)
 const brief = computed(() => props.project.requirements.brief ?? research.value?.brief)
 const changed = computed(() => research.value && JSON.stringify(brief.value) !== JSON.stringify(research.value.brief))
 const busy = computed(() => job.busyFor(props.project.id))
+const savedImages = computed(() => research.value?.images ?? [])
+const fullCount = computed(() => (research.value?.sources ?? []).filter((s) => s.contentStatus === 'ok').length)
+
+function sourceImages(index: number) {
+  return savedImages.value.filter((im) => im.sourceIndex === index)
+}
+
+function contentLabel(s: { contentStatus?: string; contentLength?: number; content?: string }): string {
+  if (s.contentStatus === 'ok') {
+    return `全文已保存 ${s.contentLength ?? s.content?.length ?? 0} 字`
+  }
+  if (s.contentStatus === 'failed') return '全文抓取失败'
+  if (s.contentStatus === 'empty') return '未提取到正文'
+  if (s.contentStatus === 'skipped') return '占位资料，未抓取'
+  if (s.content) return `全文已保存 ${s.content.length} 字`
+  return ''
+}
 
 watch(
   brief,
@@ -87,7 +104,10 @@ async function start(): Promise<void> {
 
     <div v-if="research.sources.length" class="card">
       <h3>资料来源（{{ research.sources.length }}）</h3>
-      <p class="desc">检索角度：{{ research.angles.join('　/　') }}</p>
+      <p class="desc">
+        检索角度：{{ research.angles.join('　/　') }}
+        <template v-if="fullCount"> · 已保存 {{ fullCount }} 篇全文</template>
+      </p>
       <div class="srcs">
         <div
           v-for="(s, i) in research.sources"
@@ -96,16 +116,52 @@ async function start(): Promise<void> {
           data-testid="source-item"
         >
           <span class="idx">[{{ i }}]</span>
-          <div>
+          <div class="src-body">
             <div class="t">{{ s.title }}</div>
             <div v-if="s.snippet" class="s">{{ s.snippet }}</div>
             <div class="meta">
               <a :href="s.url" target="_blank" rel="noreferrer">{{ s.site || s.url }}</a>
               <template v-if="s.date"> · {{ s.date }}</template>
               <template v-if="s.angle"> · 角度：{{ s.angle }}</template>
+              <template v-if="contentLabel(s)"> · {{ contentLabel(s) }}</template>
+              <template v-if="s.contentStatus === 'failed' && s.contentError">（{{ s.contentError }}）</template>
+            </div>
+            <details v-if="s.content" class="src-full">
+              <summary>查看全文（{{ s.contentLength ?? s.content.length }} 字{{ s.contentTruncated ? '，已截断' : '' }}）</summary>
+              <div class="src-content">{{ s.content }}</div>
+            </details>
+            <div v-if="sourceImages(i).length" class="src-imgs">
+              <figure v-for="im in sourceImages(i)" :key="im.id" class="src-img">
+                <a :href="im.remoteUrl || im.imageUrl" target="_blank" rel="noreferrer">
+                  <img :src="im.imageUrl" :alt="im.caption || im.pageTitle || ''" loading="lazy" />
+                </a>
+                <figcaption>
+                  {{ im.caption || im.pageTitle || '配图' }}
+                  <span v-if="im.saved" class="saved">已保存</span>
+                </figcaption>
+              </figure>
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div v-if="savedImages.length" class="card" data-testid="research-images">
+      <h3>已保存配图（{{ savedImages.length }}）</h3>
+      <p class="desc">从资料网页提取并保存到本地素材库，后续配图和封面会优先复用。</p>
+      <div class="img-grid">
+        <figure v-for="im in savedImages" :key="im.id" class="asset-img">
+          <a :href="im.remoteUrl || im.imageUrl" target="_blank" rel="noreferrer">
+            <img :src="im.imageUrl" :alt="im.caption || im.pageTitle || ''" loading="lazy" />
+          </a>
+          <figcaption>
+            <span class="cap">{{ im.caption || im.pageTitle || '配图' }}</span>
+            <span class="meta">
+              {{ im.siteName }}<template v-if="im.width"> · {{ im.width }}×{{ im.height }}</template>
+              <template v-if="im.sourceIndex !== undefined"> · 资料 [{{ im.sourceIndex }}]</template>
+            </span>
+          </figcaption>
+        </figure>
       </div>
     </div>
   </template>

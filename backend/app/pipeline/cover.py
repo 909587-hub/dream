@@ -183,6 +183,15 @@ async def run_cover(
     }
 
 
+def _reference_url(item: dict[str, Any]) -> str:
+    """封面参考图需要外部模型可访问的公网地址，优先取原始远程 URL。"""
+    for key in ("remoteUrl", "imageUrl"):
+        url = item.get(key)
+        if isinstance(url, str) and re.match(r"^https?:", url):
+            return url
+    return ""
+
+
 def pick_materials(
     illustrations: dict[str, Any] | None, research: dict[str, Any] | None = None
 ) -> list[str]:
@@ -191,13 +200,17 @@ def pick_materials(
     for s in (illustrations or {}).get("sections") or []:
         chosen_id = s.get("chosenId")
         c = next((x for x in (s.get("candidates") or []) if x.get("id") == chosen_id), None)
-        if c and c.get("kind") == "original" and re.match(r"^https?:", c.get("imageUrl") or ""):
-            out.append(c["imageUrl"])
+        if c and c.get("kind") == "original":
+            url = _reference_url(c)
+            if url and url not in out:
+                out.append(url)
     for im in (research or {}).get("images") or []:
         if len(out) >= 3:
             break
-        url = im.get("imageUrl") if isinstance(im, dict) else None
-        if isinstance(url, str) and re.match(r"^https?:", url) and url not in out:
+        if not isinstance(im, dict):
+            continue
+        url = _reference_url(im)
+        if url and url not in out:
             out.append(url)
     return out[:3]
 

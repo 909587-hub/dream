@@ -12,7 +12,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     id: 'p1',
     topic: '选题',
     notes: '',
-    requirements: { words: 2000, style: '专业', extra: '' },
+    requirements: { words: 2000, extra: '' },
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     step: 0,
@@ -239,6 +239,7 @@ describe('NewTopicModal', () => {
 
   it('creates a project with requirements and opens the workbench', async () => {
     const { w, ui } = await setup()
+    expect(w.find('[data-testid="author-picker"]').exists()).toBe(false)
     await w.get('[data-testid="topic-input"]').setValue('  新选题  ')
     await w.get('[data-testid="notes-input"]').setValue('补充说明')
     await w.get('[data-testid="words-input"]').setValue('3000')
@@ -248,7 +249,7 @@ describe('NewTopicModal', () => {
       topic: '新选题',
       notes: '补充说明',
       requirements: {
-        words: 3000, style: '有观点、好读、有节奏', extra: '',
+        words: 3000, extra: '',
         author: expect.objectContaining({ name: '公众号主笔' }),
       },
     })
@@ -333,7 +334,14 @@ describe('SkillPanel', () => {
 
   it('shows a compact read-only summary without any action buttons', async () => {
     const { w, previewSkill } = await setup()
-    expect(previewSkill).toHaveBeenCalledWith('p1', 'content', { verify: true })
+    expect(previewSkill).toHaveBeenCalledWith(
+      'p1',
+      'content',
+      expect.objectContaining({
+        verify: true,
+        author: expect.objectContaining({ name: '公众号主笔' }),
+      }),
+    )
     expect(w.get('[data-testid="skill-name"]').text()).toBe('生成正文')
     expect(w.get('[data-testid="skill-ready"]').text()).toBe('就绪')
     expect(w.get('[data-testid="skill-summary"]').text()).toContain('读取 1 项输入')

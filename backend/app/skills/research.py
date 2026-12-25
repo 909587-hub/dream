@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.pipeline.author import author_context
+from app.pipeline.author import author_context, with_author_override
 from app.pipeline.research import (
     BRIEF_FIELDS,
     DIGEST_SYSTEM,
@@ -25,13 +25,13 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
         "key": "sources",
         "label": "资料来源",
         "type": "object[]",
-        "description": "去重后的网页：标题、链接、站点、日期、摘要、所属角度",
+        "description": "去重后的网页：标题、链接、站点、日期、摘要、所属角度，以及整页正文与抓取状态",
     },
     {
         "key": "images",
         "label": "图片素材",
         "type": "object[]",
-        "description": "从资料网页提取并校验过的原图，供配图与封面复用",
+        "description": "从资料网页提取、校验并保存到本地 assets 的配图（含远程原图地址），供配图与封面复用",
     },
     {
         "key": "digest.summary",
@@ -74,8 +74,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "research",
     "name": "搜集资料",
-    "version": "1.2.0",
-    "description": "先让模型把选题拆成 4-6 个互补检索词，并发搜索并去重，再把检索结果归纳成结构化素材包（事实、引述、缺口），同时从资料网页提取校验配图素材。",
+    "version": "1.3.0",
+    "description": "先让模型把选题拆成 4-6 个互补检索词，并发搜索并按 URL/标题去重，再抓取每篇资料网页的整页正文保存，同时下载校验网页配图到本地素材库，最后把检索结果归纳成结构化素材包（事实、引述、缺口）。",
     "step": "research",
     "runnable": True,
     "requires": ["topic"],
@@ -86,7 +86,8 @@ MANIFEST: dict[str, Any] = {
 }
 
 SOURCE_PLACEHOLDER = (
-    "（运行时插入：各检索词返回的网页，按 URL 去重后编号 [0][1]…，含标题、站点/日期、链接、摘要）"
+    "（运行时插入：各检索词返回的网页，按 URL 与标题去重后编号 [0][1]…，含标题、站点/日期、"
+    "链接、摘要与整页正文节选；正文抓取成功后才进入本步归纳）"
 )
 
 
@@ -101,7 +102,7 @@ def _confirmed_brief(params: dict[str, Any]) -> Any:
 def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     topic = str(getattr(project, "topic", "") or "")
     notes = str(getattr(project, "notes", "") or "")
-    requirements = getattr(project, "requirements", None) or {}
+    requirements = with_author_override(getattr(project, "requirements", None), params)
     extra = str(requirements.get("extra") or "")
     author_block = author_context(requirements).strip()
     combined_notes = "\n".join(filter(None, [notes, extra])) + author_context(requirements)
@@ -115,7 +116,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         "（由上一步返回的检索词决定，最多 6 组，并行执行）",
         limit=8,
         intent="research",
-        note="按 URL 去重并保留首次出现顺序；单个检索词失败不影响其他角度。",
+        note="按 URL 与标题去重并保留首次出现顺序；单个检索词失败不影响其他角度。",
     )
 
     scope = (confirmed or {}).get("theme") or topic
@@ -208,7 +209,8 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         warnings=warnings,
         notes=[
             "检索角度由“规划检索方向”返回后才会确定；素材包提示词中的创作方向与检索结果均为运行时填入。",
-            "归纳素材包的同时会抓取资料网页中的图片并校验可用性，存入 images，供配图与封面步骤复用。",
+            "去重后会抓取每篇资料网页的整页正文（最多 5 万字），存入 sources[].content，并记录抓取状态。",
+            "同时会下载校验资料网页配图，保存到 data/assets 本地素材库并写入 images，供配图与封面步骤复用。",
             "若所有检索词都没有结果，会直接返回 degraded 状态和说明，不调用归纳模型。",
         ],
     )

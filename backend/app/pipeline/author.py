@@ -1,6 +1,17 @@
 from typing import Any
 
 
+def with_author_override(
+    requirements: dict[str, Any] | None, params: dict[str, Any] | None
+) -> dict[str, Any]:
+    """本次任务显式传入的创作角色优先于项目里保存的旧角色。"""
+    merged = dict(requirements or {})
+    author = (params or {}).get("author")
+    if isinstance(author, dict) and author:
+        merged["author"] = author
+    return merged
+
+
 def author_context(requirements: dict[str, Any]) -> str:
     author = requirements.get("author")
     if not author:

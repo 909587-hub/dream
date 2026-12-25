@@ -10,7 +10,14 @@ import pytest
 import respx
 
 from app.providers import image as image_mod
-from app.providers.image import ImageError, download_asset, generate_image, guess_ext
+from app.providers.image import (
+    ImageError,
+    download_asset,
+    ext_for_content_type,
+    generate_image,
+    guess_ext,
+    save_asset_bytes,
+)
 
 ARK_IMAGES = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
 
@@ -114,3 +121,24 @@ async def test_download_asset_errors(tmp_path: Path, monkeypatch: pytest.MonkeyP
     with pytest.raises(ImageError, match="下载失败 HTTP 404"):
         await download_asset("https://cdn.example.com/404.png", "n")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_ext_for_content_type() -> None:
+    assert ext_for_content_type("image/jpeg") == ".jpg"
+    assert ext_for_content_type("image/PNG; charset=binary") == ".png"
+    assert ext_for_content_type("image/webp") == ".webp"
+    assert ext_for_content_type("application/octet-stream") == ".jpg"
+    assert ext_for_content_type("") == ".jpg"
+
+
+def test_save_asset_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(image_mod, "asset_dir", lambda: tmp_path)
+    path = save_asset_bytes(b"DATA", "research-img1", ".png")
+    assert path == "/assets/research-img1.png"
+    assert (tmp_path / "research-img1.png").read_bytes() == b"DATA"
+    assert list(tmp_path.iterdir()) == [tmp_path / "research-img1.png"]
+
+    # 非法名字字符被替换；非法扩展名回退 .jpg
+    path2 = save_asset_bytes(b"X", "a/b c", ".exe!")
+    assert path2 == "/assets/a_b_c.jpg"
+    assert (tmp_path / "a_b_c.jpg").read_bytes() == b"X"

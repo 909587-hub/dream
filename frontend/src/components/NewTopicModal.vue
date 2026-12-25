@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import AuthorPicker from './AuthorPicker.vue'
 import { defaultAuthor } from '../utils/authors'
 import { readPreferences } from '../utils/preferences'
 import { useProjectsStore } from '../stores/projects'
@@ -13,7 +12,6 @@ const projects = useProjectsStore()
 const router = useRouter()
 
 const topic = ref('')
-const author = ref(defaultAuthor())
 const notes = ref('')
 const words = ref(2000)
 const extra = ref('')
@@ -25,7 +23,6 @@ watch(
   () => [ui.newTopicOpen, ui.newTopicPrefill] as const,
   async ([open]) => {
     if (!open) return
-    author.value = defaultAuthor()
     const preferences = readPreferences()
     words.value = preferences.words
     topicMeta.value = ui.newTopicPrefill?.topicMeta
@@ -53,8 +50,7 @@ async function create(): Promise<void> {
       notes: notes.value,
       requirements: {
         words: Number(words.value) || 2000,
-        author: author.value,
-        style: author.value.style || '有观点、好读、有节奏',
+        author: defaultAuthor(),
         extra: extra.value,
         ...(topicMeta.value ? { topicMeta: topicMeta.value } : {}),
       },
@@ -98,7 +94,6 @@ async function create(): Promise<void> {
         rows="3"
         placeholder="想强调的角度、必须覆盖的内容、不要写的内容…"
       ></textarea>
-      <AuthorPicker v-model="author" />
       <div class="row">
         <div>
           <label>目标字数</label>

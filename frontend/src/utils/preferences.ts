@@ -1,7 +1,18 @@
-export const defaults = { words: 2000, theme: 'clean', count: 2, verify: true, threshold: 85, fallback: true }
+import { ref } from 'vue'
+
+export const defaults = {
+  words: 2000,
+  theme: 'clean',
+  count: 2,
+  verify: true,
+  fallback: true,
+  author: '',
+}
+export type Preferences = typeof defaults
+
 const storageKey = 'dream.preferences.v1'
 
-export function readPreferences(): typeof defaults {
+export function readPreferences(): Preferences {
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(storageKey) || '{}') }
   } catch {
@@ -9,6 +20,9 @@ export function readPreferences(): typeof defaults {
   }
 }
 
-export function savePreferences(values: typeof defaults): void {
+export const preferences = ref<Preferences>(readPreferences())
+
+export function savePreferences(values: Preferences): void {
   localStorage.setItem(storageKey, JSON.stringify(values))
+  preferences.value = { ...defaults, ...values }
 }

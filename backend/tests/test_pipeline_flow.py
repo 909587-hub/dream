@@ -54,7 +54,7 @@ async def test_run_research_angles_search_dedupe_and_digest(
                 "hits": [
                     {
                         "title": "T1",
-                        "url": "https://a.com/1?x=1",
+                        "url": "https://a.com/1?utm_source=1",
                         "snippet": "s1",
                         "site": "a.com",
                         "date": "2026-01-01",
@@ -93,21 +93,46 @@ async def test_run_research_angles_search_dedupe_and_digest(
     monkeypatch.setattr(research_mod, "complete_json", fake_complete_json)
     monkeypatch.setattr(research_mod, "search", fake_search)
 
-    async def fake_extract_images(url: str, limit: int = 4) -> list[dict[str, Any]]:
-        return [
-            {
-                "imageUrl": f"{url}/img.jpg",
-                "pageUrl": url,
-                "pageTitle": "T",
-                "caption": "现场图",
-            }
-        ]
+    async def fake_fetch_page(url: str, *, image_limit: int = 4) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "url": url,
+            "title": "T",
+            "siteName": "a.com",
+            "text": f"这是 {url} 的整篇正文内容，包含关键细节。",
+            "textLength": 24,
+            "truncated": False,
+            "images": [
+                {
+                    "imageUrl": f"{url}/img.jpg",
+                    "pageUrl": url,
+                    "pageTitle": "T",
+                    "caption": "现场图",
+                }
+            ],
+        }
 
-    async def fake_probe_image(url: str, min_width: int = 480) -> dict[str, Any]:
-        return {"ok": True, "width": 1200, "height": 800, "bytes": 1000}
+    saved_assets: list[tuple[str, bytes, str]] = []
 
-    monkeypatch.setattr(research_mod, "extract_images", fake_extract_images)
-    monkeypatch.setattr(research_mod, "probe_image", fake_probe_image)
+    async def fake_fetch_image(url: str, *, min_width: int = 600) -> dict[str, Any]:
+        assert min_width == 480
+        return {
+            "ok": True,
+            "width": 1200,
+            "height": 800,
+            "bytes": 1000,
+            "contentType": "image/png",
+            "data": b"IMGDATA",
+            "imageUrl": url,
+        }
+
+    def fake_save_asset_bytes(name: str, data: bytes, ext: str = ".jpg") -> str:
+        saved_assets.append((name, data, ext))
+        return f"/assets/{name}{ext}"
+
+    monkeypatch.setattr(research_mod, "fetch_page", fake_fetch_page)
+    monkeypatch.setattr(research_mod, "fetch_image", fake_fetch_image)
+    monkeypatch.setattr(research_mod, "save_asset_bytes", fake_save_asset_bytes)
 
     events: list[dict[str, Any]] = []
 
@@ -120,11 +145,36 @@ async def test_run_research_angles_search_dedupe_and_digest(
     assert res["angles"] == ["AI 芯片 进展", "AI 芯片 影响"]
     assert res["degraded"] is True
     assert res["note"] == "占位说明"
-    assert [s["url"] for s in res["sources"]] == ["https://a.com/1?x=1", "https://b.com/2"]
+    assert [s["url"] for s in res["sources"]] == ["https://a.com/1?utm_source=1", "https://b.com/2"]
     assert res["sources"][0]["angle"] == "AI 芯片 进展"
     assert res["sources"][0]["index"] == 0
     assert res["sources"][1]["angle"] == "AI 芯片 影响"
     assert res["sources"][1]["index"] == 1
+    # 整篇正文已保存
+    assert res["sources"][0]["contentStatus"] == "ok"
+    assert res["sources"][0]["content"].startswith(
+        "这是 https://a.com/1?utm_source=1 的整篇正文内容"
+    )
+    assert res["sources"][0]["contentLength"] == 24
+    assert res["sources"][0]["finalUrl"] == "https://a.com/1?utm_source=1"
+    # 配图已落盘为本地 assets，同时保留远程地址
+    first_url = "https://a.com/1?utm_source=1/img.jpg"
+    second_url = "https://b.com/2/img.jpg"
+    assert [im["imageUrl"] for im in res["images"]] == [
+        f"/assets/research-{hash_id(first_url)}.png",
+        f"/assets/research-{hash_id(second_url)}.png",
+    ]
+    assert [im["remoteUrl"] for im in res["images"]] == [first_url, second_url]
+    assert res["images"][0]["kind"] == "original"
+    assert res["images"][0]["saved"] is True
+    assert res["images"][0]["sourceIndex"] == 0
+    assert res["images"][1]["sourceIndex"] == 1
+    assert res["images"][0]["width"] == 1200
+    assert res["images"][0]["credit"]["text"].startswith("图片来源：a.com")
+    assert [(name, data, ext) for name, data, ext in saved_assets] == [
+        (f"research-{hash_id(first_url)}", b"IMGDATA", ".png"),
+        (f"research-{hash_id(second_url)}", b"IMGDATA", ".png"),
+    ]
     assert res["digest"] == {
         "summary": "概述",
         "angles": ["角度1"],
@@ -132,26 +182,117 @@ async def test_run_research_angles_search_dedupe_and_digest(
         "quotes": [{"text": "话1", "speaker": "人"}],
         "gaps": ["缺数据"],
     }
-    assert [im["imageUrl"] for im in res["images"]] == [
-        "https://a.com/1?x=1/img.jpg",
-        "https://b.com/2/img.jpg",
-    ]
-    assert res["images"][0]["kind"] == "original"
-    assert res["images"][0]["width"] == 1200
-    assert res["images"][0]["credit"]["text"].startswith("图片来源：a.com")
 
     assert calls["angles"][0] == "选题：AI 芯片\n补充要求：偏技术"
     digest_prompt = calls["digest"][0]
     assert digest_prompt.startswith("选题：AI 芯片\n补充要求：偏技术\n\n检索结果：\n")
     assert "[0] T1" in digest_prompt
     assert "    站点：a.com | 2026-01-01" in digest_prompt
+    assert (
+        "    正文：这是 https://a.com/1?utm_source=1 的整篇正文内容，包含关键细节。"
+        in digest_prompt
+    )
     assert "[1] T4" in digest_prompt
     assert set(calls["search"]) == {
         ("AI 芯片 进展", 8, "research"),
         ("AI 芯片 影响", 8, "research"),
     }
-    assert [e["stage"] for e in events] == ["angles", "search", "digest"]
+    assert [e["stage"] for e in events] == ["angles", "search", "fetch", "digest"]
     assert events[1]["angles"] == ["AI 芯片 进展", "AI 芯片 影响"]
+
+
+def test_canonical_url_and_title_dedupe() -> None:
+    assert research_mod.canonical_url_key("https://www.A.com/x/?a=1#frag") == "a.com/x?a=1"
+    assert research_mod.canonical_url_key("http://a.com:80/x?utm_source=t&spm=1") == "a.com/x"
+    assert research_mod.canonical_url_key("https://a.com") == "a.com"
+    assert research_mod.canonical_url_key("https://a.com/news?id=1") == "a.com/news?id=1"
+    assert research_mod.canonical_url_key("https://a.com/news?id=2") == "a.com/news?id=2"
+    assert research_mod.canonical_url_key("not a url") == "not a url"
+
+    existing = [{"title": "T2", "url": "https://a.com/1?utm_source=1"}]
+    hits = [
+        {"title": "T2", "url": "https://www.a.com/1#frag"},
+        {"title": "深度观察：AI 芯片产业的最新变化", "url": "https://b.com/2"},
+        {"title": "深度观察：AI芯片产业的最新变化！", "url": "https://c.com/3"},
+        {"title": "另一篇独立文章", "url": "https://d.com/4?utm=1"},
+        {"title": "另一篇独立文章", "url": "https://e.com/5"},
+    ]
+    out = research_mod.dedupe_hits(existing, hits, "角度")
+    assert [h["url"] for h in out] == [
+        "https://b.com/2",
+        "https://d.com/4?utm=1",
+        "https://e.com/5",
+    ]
+    assert [h["index"] for h in out] == [1, 2, 3]
+    assert all(h["angle"] == "角度" for h in out)
+
+
+async def test_fetch_skips_placeholder_and_failed_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_complete_json(role: str, **kwargs: Any) -> tuple[Any, Completion]:
+        if "互补检索词" in (kwargs.get("system") or ""):
+            return {"angles": ["q1"]}, Completion(text="")
+        return {"summary": "s", "facts": [], "quotes": [], "gaps": []}, Completion(text="")
+
+    async def fake_search(query: str, **kwargs: Any) -> dict:
+        return {
+            "degraded": False,
+            "note": "",
+            "hits": [
+                {
+                    "title": "占位",
+                    "url": "https://example.com/p",
+                    "snippet": "x",
+                    "placeholder": True,
+                },
+                {"title": "正常页面", "url": "https://ok.com/a", "snippet": "s", "site": "ok.com"},
+                {
+                    "title": "失败页面",
+                    "url": "https://bad.com/b",
+                    "snippet": "s2",
+                    "site": "bad.com",
+                },
+                {
+                    "title": "空页面",
+                    "url": "https://empty.com/c",
+                    "snippet": "s3",
+                    "site": "empty.com",
+                },
+            ],
+        }
+
+    async def fake_fetch_page(url: str, *, image_limit: int = 4) -> dict[str, Any]:
+        if url == "https://bad.com/b":
+            return {"ok": False, "reason": "HTTP 403"}
+        if url == "https://empty.com/c":
+            return {"ok": True, "url": url, "text": "  ", "images": []}
+        return {
+            "ok": True,
+            "url": url,
+            "text": "正文",
+            "textLength": 2,
+            "truncated": False,
+            "images": [],
+        }
+
+    async def fail_fetch_image(url: str, *, min_width: int = 600) -> dict[str, Any]:
+        raise AssertionError("不应请求占位或失败页面的图片")
+
+    monkeypatch.setattr(research_mod, "complete_json", fake_complete_json)
+    monkeypatch.setattr(research_mod, "search", fake_search)
+    monkeypatch.setattr(research_mod, "fetch_page", fake_fetch_page)
+    monkeypatch.setattr(research_mod, "fetch_image", fail_fetch_image)
+
+    res = await research_mod.run_research("主题")
+    statuses = [s["contentStatus"] for s in res["sources"]]
+    assert statuses == ["skipped", "ok", "failed", "empty"]
+    assert res["sources"][0]["contentError"] == "占位资料，跳过抓取"
+    assert res["sources"][1]["content"] == "正文"
+    assert res["sources"][2]["content"] == ""
+    assert res["sources"][2]["contentError"] == "HTTP 403"
+    assert res["sources"][3]["contentError"] == "未提取到正文"
+    assert res["images"] == []
 
 
 async def test_sector_brief_separates_hook(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -203,10 +344,10 @@ async def test_run_research_digest_failure(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(research_mod, "complete_json", fake_complete_json)
     monkeypatch.setattr(research_mod, "search", fake_search)
 
-    async def no_images(url: str, limit: int = 4) -> list[dict[str, Any]]:
-        return []
+    async def no_images(url: str, *, image_limit: int = 4) -> dict[str, Any]:
+        return {"ok": True, "url": url, "text": "全文", "images": []}
 
-    monkeypatch.setattr(research_mod, "extract_images", no_images)
+    monkeypatch.setattr(research_mod, "fetch_page", no_images)
 
     res = await research_mod.run_research("主题")
     assert res["degraded"] is False
@@ -255,7 +396,7 @@ async def test_run_outline_prompt_and_fallbacks(monkeypatch: pytest.MonkeyPatch)
             "quotes": [{"speaker": "", "text": "引述"}],
             "gaps": ["缺口1", "缺口2"],
         },
-        "sources": [{"title": "来源A", "site": "a.com"}],
+        "sources": [{"title": "来源A", "site": "a.com", "content": "来源A的完整正文内容"}],
     }
     res = await outline_mod.run_outline(
         "主题", research, {"words": 2000, "style": "轻松", "extra": "多一点数据"}
@@ -264,18 +405,15 @@ async def test_run_outline_prompt_and_fallbacks(monkeypatch: pytest.MonkeyPatch)
     assert captured["role"] == "outline"
     assert captured["system"] == outline_mod.SYSTEM
     prompt = captured["prompt"]
-    assert prompt.startswith(
-        "选题：主题\n目标字数：约 2000 字\n语言风格：轻松\n额外要求：多一点数据\n\n"
-    )
-    assert "资料概述：概述" in prompt
-    assert "  - 事实（来源 [0]）" in prompt
-    assert "  - 事实2（来源 [?]）" in prompt
-    assert "  - 佚名：「引述」" in prompt
-    assert "  [0] 来源A — a.com" in prompt
+    assert prompt.startswith("选题：主题\n目标字数：约 2000 字\n额外要求：多一点数据\n\n")
+    assert "[0] 来源A（a.com）\n来源A的完整正文内容" in prompt
+    assert "语言风格：轻松" not in prompt and "轻松" not in prompt
+    assert "资料概述：概述" not in prompt
+    assert "事实" not in prompt and "引述" not in prompt
     assert "资料缺口" not in prompt and "缺口1" not in prompt
 
     assert res["title"] == "主题"
-    assert res["tone"] == "轻松"
+    assert "tone" not in res
     assert res["targetWords"] == 2000
     assert res["sections"][0] == {
         "id": "s1",
@@ -303,12 +441,50 @@ async def test_run_outline_without_research_or_requirements(
     monkeypatch.setattr(outline_mod, "complete_json", fake_complete_json)
     res = await outline_mod.run_outline("主题")
     assert captured["prompt"] == (
-        "选题：主题\n目标字数：约 2000 字\n语言风格：专业、克制、有信息密度\n\n"
-        "（暂无资料，请基于选题本身给出合理大纲）"
+        "选题：主题\n目标字数：约 2000 字\n\n（暂无资料，请基于选题本身给出合理大纲）"
     )
     assert res["sections"] == []
     assert res["title"] == "主题"
-    assert res["tone"] == "专业、克制、有信息密度"
+    assert res["titleCandidates"] == ["主题"]
+    assert res["endingQuestion"] == ""
+    assert "tone" not in res
+
+
+async def test_run_outline_parses_title_candidates_and_ending_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_complete_json(role: str, **kwargs: Any) -> tuple[Any, Completion]:
+        return (
+            {
+                "title": "主标题",
+                "titleCandidates": [
+                    " 候选一 ",
+                    "候选二",
+                    "候选一",
+                    "",
+                    "候选三",
+                    "候选四",
+                    "候选五",
+                    "候选六",
+                ],
+                "endingQuestion": " 你会怎么选？ ",
+                "sections": [{"heading": "第一节"}],
+            },
+            Completion(text=""),
+        )
+
+    monkeypatch.setattr(outline_mod, "complete_json", fake_complete_json)
+    res = await outline_mod.run_outline("主题")
+    assert res["titleCandidates"] == ["候选一", "候选二", "候选三", "候选四", "候选五"]
+    assert res["endingQuestion"] == "你会怎么选？"
+
+
+def test_outline_prompt_asks_for_title_candidates_and_judgment_headings() -> None:
+    assert '"titleCandidates"' in outline_mod.SYSTEM
+    assert '"endingQuestion"' in outline_mod.SYSTEM
+    assert "标题候选给 3–5 个" in outline_mod.SYSTEM
+    assert "判断句" in outline_mod.SYSTEM
+    assert "问句式小标题最多连续 1 个" in outline_mod.SYSTEM
 
 
 # ---------- 第 3 步：正文 ----------
@@ -318,9 +494,11 @@ async def test_outline_uses_brief_not_audit_notes(monkeypatch: pytest.MonkeyPatc
     async def model(role: str, **kwargs: Any) -> tuple:
         prompt = kwargs["prompt"]
         assert "AI行业变化" in prompt and "[1] 案例" in prompt
-        assert "资料概述：行业概览" in prompt
-        assert "关键事实：" in prompt and "  - 数据：营收增长 30%（来源 [1]）" in prompt
-        assert "可用引述：" in prompt and "  - 张总：「增长仍在继续」" in prompt
+        assert "案例网页的完整正文，营收增长 30%。" in prompt
+        assert "创作方向：\n- 真正主题：AI行业变化" in prompt
+        assert "行业概览" not in prompt
+        assert "关键事实" not in prompt and "营收增长 30%（来源" not in prompt
+        assert "可用引述" not in prompt and "增长仍在继续" not in prompt
         assert "待核查笔记" not in prompt and "占位页" not in prompt
         return {"sections": [{"heading": "效率变化"}]}, None
 
@@ -328,16 +506,47 @@ async def test_outline_uses_brief_not_audit_notes(monkeypatch: pytest.MonkeyPatc
     await outline_mod.run_outline(
         "大睡理论",
         {
-            "brief": {"theme": "AI行业变化"},
+            "brief": {"theme": "AI行业变化", "question": "效率怎么变"},
             "digest": {
                 "summary": "行业概览",
                 "facts": [{"kind": "数据：", "point": "营收增长 30%", "sourceIndex": 1}],
                 "quotes": [{"speaker": "张总", "text": "增长仍在继续", "sourceIndex": 1}],
                 "gaps": ["待核查笔记"],
             },
-            "sources": [{"title": "占位页", "placeholder": True}, {"title": "案例"}],
+            "sources": [
+                {"title": "占位页", "placeholder": True, "content": "不应出现"},
+                {
+                    "title": "案例",
+                    "site": "case.com",
+                    "content": "案例网页的完整正文，营收增长 30%。",
+                },
+            ],
         },
     )
+
+
+async def test_outline_style_comes_only_from_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def model(role: str, **kwargs: Any) -> tuple:
+        captured.update(kwargs)
+        return {"sections": []}, None
+
+    monkeypatch.setattr(outline_mod, "complete_json", model)
+    await outline_mod.run_outline(
+        "主题",
+        None,
+        {
+            "words": 2000,
+            "style": "旧项目残留的项目风格",
+            "author": {"name": "阑夕", "style": "观察体商业评论", "habits": "判断先行"},
+        },
+    )
+    prompt = captured["prompt"]
+    assert "语言风格：观察体商业评论" in prompt
+    assert "写作习惯：判断先行" in prompt
+    assert "旧项目残留的项目风格" not in prompt
+    assert "文风：" not in prompt
 
 
 async def test_run_content_generates_once_without_review_or_revision(
@@ -360,28 +569,103 @@ async def test_run_content_generates_once_without_review_or_revision(
     assert "editorial" not in article
 
 
-async def test_run_content_per_section_prompts_and_cleaning(
+async def test_run_content_prompt_includes_ids_and_aligns_mismatched_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompts: list[str] = []
+
+    async def model(role: str, **kwargs: Any) -> tuple:
+        prompts.append(kwargs["prompt"])
+        # 模型改错 id、换了正文字段名，但标题仍在：应按标题对齐回大纲顺序
+        return {
+            "intro": "引",
+            "sections": [
+                {"id": "wrong-1", "heading": "第二节 标题", "content": "第二节正文"},
+                {"id": "wrong-2", "heading": "第一节 标题", "markdown": "第一节正文"},
+            ],
+        }, None
+
+    monkeypatch.setattr(content_mod, "complete_json", model)
+    outline = {
+        "title": "T",
+        "targetWords": 100,
+        "sections": [
+            {"id": "s1", "heading": "第一节 标题"},
+            {"id": "s2", "heading": "第二节 标题"},
+        ],
+    }
+    article = await content_mod.run_content(outline, {})
+
+    assert "（id：s1）第一节 标题" in prompts[0]
+    assert "（id：s2）第二节 标题" in prompts[0]
+    assert [section["id"] for section in article["sections"]] == ["s1", "s2"]
+    assert "第一节正文" in article["sections"][0]["markdown"]
+    assert "第二节正文" in article["sections"][1]["markdown"]
+
+
+async def test_run_content_accepts_sections_mapping_by_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def model(role: str, **kwargs: Any) -> tuple:
+        return {"intro": "引", "sections": {"s2": "第二节正文", "s1": "第一节正文"}}, None
+
+    monkeypatch.setattr(content_mod, "complete_json", model)
+    outline = {
+        "title": "T",
+        "targetWords": 100,
+        "sections": [
+            {"id": "s1", "heading": "第一节 标题"},
+            {"id": "s2", "heading": "第二节 标题"},
+        ],
+    }
+    article = await content_mod.run_content(outline, {})
+    assert [section["id"] for section in article["sections"]] == ["s1", "s2"]
+    assert "第一节正文" in article["sections"][0]["markdown"]
+    assert "第二节正文" in article["sections"][1]["markdown"]
+
+
+async def test_run_content_retries_once_on_bad_structure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    async def model(role: str, **kwargs: Any) -> tuple:
+        calls.append(kwargs["prompt"])
+        if len(calls) == 1:
+            return {"intro": "引", "sections": [{"id": "s1", "body": ""}]}, None
+        return {"intro": "引", "sections": [{"id": "s1", "body": "正文"}]}, None
+
+    monkeypatch.setattr(content_mod, "complete_json", model)
+    outline = {"title": "T", "targetWords": 100, "sections": [{"id": "s1", "heading": "题"}]}
+    article = await content_mod.run_content(outline, {})
+    assert len(calls) == 2
+    assert "不符合要求" in calls[1]
+    assert "正文" in article["sections"][0]["markdown"]
+
+
+async def test_run_content_generates_long_article_in_one_whole_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[dict[str, Any]] = []
-    replies = [
-        "```markdown\n## 第一节 标题\n\n第一段内容 [1]。\n```",
-        "# 第二节 标题\n\n第二段内容。",
-        "## 前言\n\n开场。",
-    ]
 
-    async def fake_complete(role: str, **kwargs: Any) -> Completion:
+    async def model(role: str, **kwargs: Any) -> tuple:
         seen.append({"role": role, **kwargs})
-        return Completion(text=replies[len(seen) - 1])
+        return {
+            "intro": "开场。",
+            "sections": [
+                {"id": "s1", "body": "```markdown\n## 第一节 标题\n\n第一段内容 [1]。\n```"},
+                {"id": "s2", "body": "# 第二节 标题\n\n第二段内容。"},
+            ],
+        }, None
 
-    monkeypatch.setattr(content_mod, "complete", fake_complete)
+    monkeypatch.setattr(content_mod, "complete_json", model)
 
     outline = {
         "title": "文章标题",
         "subtitle": "导语",
         "angle": "角度",
         "audience": "读者",
-        "tone": "风格",
+        "targetWords": 4200,
         "sections": [
             {
                 "id": "s1",
@@ -405,18 +689,12 @@ async def test_run_content_per_section_prompts_and_cleaning(
     }
     research = {
         "sources": [
-            {"title": "源0", "site": "s0", "snippet": "摘0"},
-            {"title": "源1", "site": "s1", "snippet": "摘1"},
+            {"title": "源0", "site": "s0", "snippet": "摘0", "content": "源0完整正文"},
+            {"title": "源1", "site": "s1", "snippet": "摘1", "content": "源1完整正文"},
         ],
         "digest": {
-            "facts": [
-                {"point": "事实1", "sourceIndex": 1},
-                {"point": "事实2", "sourceIndex": 0},
-            ],
-            "quotes": [
-                {"speaker": "专家", "text": "引述1", "sourceIndex": 1},
-                {"speaker": "", "text": "引述2", "sourceIndex": 0},
-            ],
+            "facts": [{"point": "事实1", "sourceIndex": 1}],
+            "quotes": [{"speaker": "专家", "text": "引述1", "sourceIndex": 1}],
         },
     }
     events: list[dict[str, Any]] = []
@@ -424,34 +702,27 @@ async def test_run_content_per_section_prompts_and_cleaning(
     async def on_progress(payload: dict[str, Any]) -> None:
         events.append(payload)
 
-    res = await content_mod._draft_sections(outline, research, on_progress=on_progress)
+    res = await content_mod.run_content(outline, research, on_progress=on_progress)
 
-    assert [s["role"] for s in seen] == ["writer", "writer", "writer"]
-    assert "第二段内容。" in seen[2]["prompt"]
-    assert seen[0]["system"] == content_mod.SYSTEM
-    p1 = seen[0]["prompt"]
-    assert p1.startswith(
-        "文章标题：文章标题\n导语：导语\n核心角度：角度\n目标读者：读者\n语言风格：风格\n\n"
-        "全文大纲：\n1. 第一节 标题 —— 摘要1\n2. 第二节 标题\n\n────────────────\n"
-        "现在写第 1 节：第一节 标题\n前言另写，第一节直接展开实质内容，不要再写导语。\n"
-    )
-    assert "写作线索（融入行文，不逐条解说）：\n- 要点1\n建议字数：300 字左右\n" in p1
-    assert "参考素材：\n[1] 源1（s1）\n     摘1\n" in p1
-    assert "素材要点（按需取用；引用具体数据或原话时带 [n] 标注）：\n- 事实1 [1]" in p1
-    assert "事实2" not in p1
-    assert "可用引述：\n- 专家：「引述1」" in p1
-    assert "上一节的结尾" not in p1
-
-    p2 = seen[1]["prompt"]
-    assert "现在写第 2 节：第二节 标题\n这是文章的收尾章节" in p2
-    assert "已写正文" in p2 and "回到全文主线：角度" in p2
-    assert "全文主线：角度" in seen[2]["prompt"]
-    assert "参考素材：\n[0] 源0（s0）\n     摘0\n[1] 源1（s1）\n     摘1\n" in p2
-    assert "- 事实1 [1]\n- 事实2 [0]" in p2
-    assert "可用引述" not in p2
+    # 长文也只调用一次 writer，整篇一次写成
+    assert len(seen) == 1
+    assert seen[0]["role"] == "writer"
+    assert seen[0]["system"] == content_mod.FULL_SYSTEM
+    assert "一次写成完整文章" in seen[0]["system"]
+    prompt = seen[0]["prompt"]
+    assert "大纲（sections[].id 必须原样照抄每节的 id）：" in prompt
     assert (
-        "上一节的结尾是：「...## 第一节 标题 第一段内容 [1]。」，请自然承接，不要重复其措辞。" in p2
+        "1. （id：s1）第一节 标题\n   本节要讲清楚：摘要1\n   要点：要点1\n   建议字数：300\n   重点参考素材：[1]\n2. （id：s2）第二节 标题\n   建议字数：500"
+        in prompt
     )
+    assert "参考素材（资料原文，全部可用资料都在这里" in prompt
+    assert "[1] 源1（s1）\n源1完整正文" in prompt
+    # 整篇写作：大纲没挂的源 0 同样提供给正文模型，不再按章节截取素材
+    assert "[0] 源0（s0）\n源0完整正文" in prompt
+    assert "摘1" not in prompt
+    assert "事实1" not in prompt and "引述1" not in prompt
+    assert "语言风格" not in prompt
+    assert "全文含前言和小标题共约4200字" in prompt
 
     assert res["title"] == "文章标题"
     assert res["subtitle"] == "导语"
@@ -469,39 +740,53 @@ async def test_run_content_per_section_prompts_and_cleaning(
     assert res["intro"] == "开场。"
     assert res["markdown"] == "开场。\n\n" + sec1["markdown"] + "\n\n" + sec2["markdown"]
     assert res["words"] == 22
-    assert events == [
-        {
-            "stage": "section",
-            "index": 0,
-            "total": 2,
-            "message": "正在撰写第 1/2 节：第一节 标题",
-        },
-        {
-            "stage": "section",
-            "index": 1,
-            "total": 2,
-            "message": "正在撰写第 2/2 节：第二节 标题",
-        },
-        {"stage": "intro", "message": "正在根据全文撰写前言"},
-    ]
+    assert events == [{"stage": "draft", "message": "正在按创作方向撰写全文…"}]
 
 
 async def test_run_content_without_research(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
 
-    async def fake_complete(role: str, **kwargs: Any) -> Completion:
+    async def model(role: str, **kwargs: Any) -> tuple:
         seen.append(kwargs["prompt"])
-        return Completion(text="正文")
+        return {"intro": "引", "sections": [{"id": "s1", "body": "正文"}]}, None
 
-    monkeypatch.setattr(content_mod, "complete", fake_complete)
-    res = await content_mod._draft_sections(
-        {"title": "T", "sections": [{"id": "s1", "heading": "H", "wordBudget": 100}]}
+    monkeypatch.setattr(content_mod, "complete_json", model)
+    res = await content_mod.run_content(
+        {
+            "title": "T",
+            "targetWords": 4200,
+            "sections": [{"id": "s1", "heading": "H", "wordBudget": 100}],
+        }
     )
-    assert "不以通识介绍填充篇幅" in seen[0]
-    assert "核心角度：（未指定）" in seen[0]
-    assert "目标读者：公众号读者" in seen[0]
-    assert "语言风格：专业、克制" in seen[0]
+    assert "创作方向：按原始选题与大纲" in seen[0]
+    assert "无参考素材，不得编造具体数据或引语" in seen[0]
+    assert "全文含前言和小标题共约4200字" in seen[0]
+    assert "语言风格" not in seen[0]
     assert res["sections"][0]["markdown"] == "## H\n\n正文"
+
+
+async def test_run_content_uses_ending_question_and_opening_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+
+    async def model(role: str, **kwargs: Any) -> tuple:
+        seen.append(kwargs["prompt"])
+        return {"intro": "引", "sections": [{"id": "s1", "body": "正文"}]}, None
+
+    monkeypatch.setattr(content_mod, "complete_json", model)
+    await content_mod.run_content(
+        {
+            "title": "T",
+            "targetWords": 2000,
+            "endingQuestion": "如果公司让你选，你会怎么选？",
+            "sections": [{"id": "s1", "heading": "H", "wordBudget": 100}],
+        }
+    )
+    assert "结尾提问：如果公司让你选，你会怎么选？" in seen[0]
+    assert "前言前三段" in content_mod.FULL_SYSTEM
+    assert "结尾收在一句判断或一个与读者相关的问题上" in content_mod.FULL_SYSTEM
+    assert "不写口号式总结" in content_mod.FULL_SYSTEM
 
 
 def test_prompts_are_wechat_article_oriented() -> None:
@@ -509,15 +794,16 @@ def test_prompts_are_wechat_article_oriented() -> None:
     assert "求证" in research_mod.BRIEF_SYSTEM
     assert "公众号" in outline_mod.SYSTEM
     assert "公众号" in content_mod.FULL_SYSTEM
-    assert "分析、判断和过渡不必标注" in content_mod.SYSTEM
-    assert "必须依据给定资料，并在句末用 [n] 标注" not in content_mod.SYSTEM
+    assert "分析、判断和过渡不必强加引用" in content_mod.FULL_SYSTEM
+    assert "必须依据给定资料，并在句末用 [n] 标注" not in content_mod.FULL_SYSTEM
     assert not hasattr(content_mod, "CHECK_SYSTEM")
+    assert not hasattr(content_mod, "build_section_prompt")
 
 
 # ---------- 第 4 步：配图 ----------
 
 
-async def test_collect_from_pages_scores_filters_and_maps(
+async def test_collect_from_pages_filters_and_maps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extracted: list[tuple[str, int]] = []
@@ -532,7 +818,6 @@ async def test_collect_from_pages_scores_filters_and_maps(
                     "pageTitle": "关于人工智能的报道",
                     "siteName": "中国政府网",
                     "caption": "这是一张很长的图注说明文字",
-                    "score": 100,
                 },
                 {
                     "imageUrl": "https://img.gov.cn/dead.jpg",
@@ -540,7 +825,6 @@ async def test_collect_from_pages_scores_filters_and_maps(
                     "pageTitle": "t",
                     "siteName": "s",
                     "caption": "",
-                    "score": 80,
                 },
             ]
         return [
@@ -550,7 +834,6 @@ async def test_collect_from_pages_scores_filters_and_maps(
                 "pageTitle": "其他",
                 "siteName": "",
                 "caption": "",
-                "score": 40,
             }
         ]
 
@@ -605,16 +888,15 @@ async def test_collect_from_pages_scores_filters_and_maps(
         "width": 1600,
         "height": 900,
         "bytes": 123456,
-        # 100 + 60(信任域名，www.gov.cn→gov.cn 不吃 gov 正则) + 25 + 30 + 15 + 10(人工智能)
-        "score": 240,
         "credit": {
             "text": "图片来源：中国政府网 —《关于人工智能的报道》",
             "url": "https://www.gov.cn/news/1.html",
         },
     }
+    assert "score" not in hero
     assert small["siteName"] == "example.com"
     assert small["caption"] == "其他"
-    assert small["score"] == 85
+    assert "score" not in small
 
 
 async def test_collect_from_pages_limits_probes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -705,7 +987,7 @@ async def test_run_illustrate_falls_back_to_generated(monkeypatch: pytest.Monkey
     assert cand["remoteUrl"] == "https://cdn/gen.png"
     assert cand["caption"] == "示意图：章节一"
     assert cand["siteName"] == "AI 生成"
-    assert cand["score"] == 0
+    assert "score" not in cand
     assert cand["credit"] == {"text": "示意图由 img-model 生成，非真实照片", "url": ""}
     assert sec["chosenId"] == cand["id"] == hash_id(cand["imageUrl"] + "0")
     assert captured["generate"] == {
@@ -741,8 +1023,10 @@ async def test_run_illustrate_generation_failure(monkeypatch: pytest.MonkeyPatch
     assert sec["error"] == "模型限流"
 
 
-@pytest.mark.parametrize("score", [None, 69, 70, 84, 85])
-async def test_illustration_selection(monkeypatch: pytest.MonkeyPatch, score: int | None) -> None:
+@pytest.mark.parametrize("suitable", [None, False, True])
+async def test_illustration_selection(
+    monkeypatch: pytest.MonkeyPatch, suitable: bool | None
+) -> None:
     calls = []
     pages_seen = []
 
@@ -755,12 +1039,12 @@ async def test_illustration_selection(monkeypatch: pytest.MonkeyPatch, score: in
 
     async def collect(pages: list, section: dict) -> list:
         pages_seen.extend(page["url"] for page in pages)
-        return [{"id": url, "imageUrl": url, "score": 250} for url in ("reserved", calls[-1])]
+        return [{"id": url, "imageUrl": url} for url in ("reserved", calls[-1])]
 
     async def review(*args: Any, **kwargs: Any) -> Completion:
-        if score is None:
+        if suitable is None:
             raise RuntimeError("unavailable")
-        return Completion(text=json.dumps(dict.fromkeys(illustrate_mod.WEIGHTS, score)))
+        return Completion(text=json.dumps({"suitable": suitable, "reason": "理由"}))
 
     monkeypatch.setattr(illustrate_mod, "complete_json", plan)
     monkeypatch.setattr(illustrate_mod, "search", search)
@@ -781,23 +1065,26 @@ async def test_illustration_selection(monkeypatch: pytest.MonkeyPatch, score: in
     )
     first, second = result["sections"]
     assert first == locked and pages_seen[0] == "source"
-    assert calls == (["现场", "event"] if score is None or score < 70 else ["现场"])
+    assert calls == (["现场"] if suitable is True else ["现场", "event"])
     assert [item["imageUrl"] for item in second["candidates"]] == calls
-    assert second["chosenId"] == ("现场" if score == 85 else None)
+    assert second["chosenId"] == ("现场" if suitable is True else None)
+    assert all("score" not in item for item in second["candidates"])
 
 
-@pytest.mark.parametrize("score", [84, 85])
-async def test_auto_generate_below_threshold(monkeypatch: pytest.MonkeyPatch, score: int) -> None:
+@pytest.mark.parametrize("suitable", [False, True])
+async def test_auto_generate_when_no_suitable(
+    monkeypatch: pytest.MonkeyPatch, suitable: bool
+) -> None:
     generated = []
 
     async def search(query: str, **kwargs: Any) -> dict:
         return {"hits": [{"url": query}]}
 
     async def collect(*args: Any) -> list:
-        return [{"imageUrl": "photo", "id": "photo", "score": 200}]
+        return [{"imageUrl": "photo", "id": "photo"}]
 
     async def review(*args: Any, **kwargs: Any) -> Completion:
-        return Completion(text=json.dumps({"fit": score}))
+        return Completion(text=json.dumps({"suitable": suitable, "reason": "理由"}))
 
     async def generate(section: dict, article: dict, index: int) -> dict:
         generated.append((section["markdown"], section["imageHint"]))
@@ -812,8 +1099,8 @@ async def test_auto_generate_below_threshold(monkeypatch: pytest.MonkeyPatch, sc
         options={"sectionId": "s", "query": "着陆平台"},
     )
     section = result["sections"][0]
-    assert generated == ([("火箭回收", "着陆平台")] if score < 85 else [])
-    assert section["chosenId"] == ("ai" if score < 85 else "photo")
+    assert generated == ([] if suitable else [("火箭回收", "着陆平台")])
+    assert section["chosenId"] == ("photo" if suitable else "ai")
     assert section["candidates"][-1]["id"] == "photo"
 
 
@@ -855,7 +1142,6 @@ async def test_run_illustrate_verify_ranks_with_vision(monkeypatch: pytest.Monke
                 "pageTitle": "t",
                 "siteName": "s",
                 "caption": "",
-                "score": 40,
             }
         ]
 
@@ -866,7 +1152,7 @@ async def test_run_illustrate_verify_ranks_with_vision(monkeypatch: pytest.Monke
 
     async def fake_complete(role: str, **kwargs: Any) -> Completion:
         vision_calls.append({"role": role, **kwargs})
-        return Completion(text='判断：{"fit": 95, "reason": "很贴题", "caption": "新图注"}')
+        return Completion(text='判断：{"suitable": true, "reason": "很贴题", "caption": "新图注"}')
 
     monkeypatch.setattr(illustrate_mod, "search", fake_search)
     monkeypatch.setattr(illustrate_mod, "extract_images", fake_extract)
@@ -880,9 +1166,9 @@ async def test_run_illustrate_verify_ranks_with_vision(monkeypatch: pytest.Monke
     res = await illustrate_mod.run_illustrate(article, verify=True)
 
     cand = res["sections"][0]["candidates"][0]
-    assert cand["score"] == 63
-    assert isinstance(cand["score"], int)
-    assert cand["visionFit"] == 95
+    assert "score" not in cand
+    assert "visionFit" not in cand
+    assert cand["visionOk"] is True
     assert cand["visionReason"] == "很贴题"
     assert cand["caption"] == "新图注"
     assert vision_calls[0]["role"] == "vision"
@@ -895,12 +1181,16 @@ async def test_run_illustrate_uses_research_images_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def fail_search(query: str, **kwargs: Any) -> dict:
-        raise AssertionError("资料图片已达标时不应再搜图")
+        raise AssertionError("资料图片已合适时不应再搜图")
+
+    async def fail_terms(*args: Any, **kwargs: Any) -> list[str]:
+        raise AssertionError("资料图片已合适时不应提取检索词")
 
     async def fake_complete(role: str, **kwargs: Any) -> Completion:
-        return Completion(text='{"fit": 92, "reason": "贴合", "caption": "资料图"}')
+        return Completion(text='{"suitable": true, "reason": "贴合", "caption": "资料图"}')
 
     monkeypatch.setattr(illustrate_mod, "search", fail_search)
+    monkeypatch.setattr(illustrate_mod, "search_terms", fail_terms)
     monkeypatch.setattr(illustrate_mod, "complete", fake_complete)
 
     article = {
@@ -926,8 +1216,69 @@ async def test_run_illustrate_uses_research_images_first(
     section = res["sections"][0]
     assert section["chosenId"] == "img1"
     assert section["candidates"][0]["imageUrl"] == "https://img.example.com/research.jpg"
-    assert section["candidates"][0]["visionFit"] == 92
-    assert section["candidates"][0]["score"] > 0
+    assert section["candidates"][0]["visionOk"] is True
+    assert "score" not in section["candidates"][0]
+
+
+async def test_research_local_images_reused_for_illustration_and_cover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_search(query: str, **kwargs: Any) -> dict:
+        raise AssertionError("资料图片已合适时不应再搜图")
+
+    vision_calls: list[Any] = []
+
+    async def fake_complete(role: str, **kwargs: Any) -> Completion:
+        vision_calls.append(kwargs.get("images"))
+        return Completion(text='{"suitable": true, "reason": "贴合", "caption": "资料图"}')
+
+    monkeypatch.setattr(illustrate_mod, "search", fail_search)
+    monkeypatch.setattr(illustrate_mod, "complete", fake_complete)
+
+    remote = "https://img.example.com/research.jpg"
+    local = "/assets/research-img1.png"
+    research_images = [
+        {
+            "id": "img1",
+            "kind": "original",
+            "imageUrl": local,
+            "remoteUrl": remote,
+            "saved": True,
+            "sourceIndex": 0,
+            "pageUrl": "https://news.example.com/a",
+            "pageTitle": "芯片产线报道",
+            "caption": "芯片产线现场",
+            "siteName": "news.example.com",
+            "width": 1600,
+            "height": 900,
+        }
+    ]
+    article = {
+        "title": "文章",
+        "sections": [{"id": "s1", "heading": "芯片产线", "imageHint": "芯片产线", "markdown": ""}],
+    }
+    res = await illustrate_mod.run_illustrate(article, images=research_images, verify=True)
+    section = res["sections"][0]
+    assert section["chosenId"] == "img1"
+    assert section["candidates"][0]["imageUrl"] == local
+    assert section["candidates"][0]["remoteUrl"] == remote
+    # 视觉模型使用公网原始地址，而不是本地 /assets 路径
+    assert vision_calls == [[remote]]
+
+    # 封面参考图优先用公网原始地址
+    assert cover_mod.pick_materials(None, {"images": research_images}) == [remote]
+    assert cover_mod.pick_materials(None, {"images": [{"imageUrl": local}]}) == []
+    illustrations = {
+        "sections": [
+            {
+                "chosenId": "img1",
+                "candidates": [
+                    {"id": "img1", "kind": "original", "imageUrl": local, "remoteUrl": remote}
+                ],
+            }
+        ]
+    }
+    assert cover_mod.pick_materials(illustrations, None) == [remote]
 
 
 async def test_vision_rank_fallback_on_bad_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -936,14 +1287,51 @@ async def test_vision_rank_fallback_on_bad_json(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(illustrate_mod, "complete", bad_complete)
     candidates = [
-        {"id": "a", "score": 90, "caption": "原图注"},
-        {"id": "b", "score": 80, "caption": "x"},
+        {"id": "a", "caption": "原图注"},
+        {"id": "b", "caption": "x"},
     ]
     got = await illustrate_mod.vision_rank(
         candidates, {"heading": "H", "imageHint": ""}, {"title": "T"}
     )
     assert [c["id"] for c in got] == ["a", "b"]
     assert got[0]["caption"] == "原图注"
+    assert all("visionOk" not in c for c in got)
+
+
+async def test_vision_rank_puts_suitable_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_complete(role: str, **kwargs: Any) -> Completion:
+        prompt = kwargs["prompt"]
+        suitable = "bad" not in prompt
+        return Completion(text=json.dumps({"suitable": suitable, "reason": "r", "caption": ""}))
+
+    monkeypatch.setattr(illustrate_mod, "complete", fake_complete)
+    candidates = [
+        {"id": "bad", "imageUrl": "u-bad", "pageTitle": "bad"},
+        {"id": "good", "imageUrl": "u-good", "pageTitle": "good"},
+        {"id": "ok", "imageUrl": "u-ok", "pageTitle": "ok"},
+    ]
+    got = await illustrate_mod.vision_rank(
+        candidates, {"heading": "H", "imageHint": ""}, {"title": "T"}
+    )
+    assert [c["id"] for c in got] == ["good", "ok", "bad"]
+    assert [c.get("visionOk") for c in got] == [True, True, False]
+
+
+async def test_research_candidates_prioritize_cited_source_and_keep_order() -> None:
+    images = [
+        {"imageUrl": "/assets/a.png", "sourceIndex": 1, "pageTitle": "A"},
+        {"imageUrl": "/assets/b.png", "sourceIndex": 0, "pageTitle": "B"},
+        {"imageUrl": "/assets/c.png", "sourceIndex": 2, "pageTitle": "C"},
+        {"imageUrl": "/assets/d.png", "sourceIndex": 0, "pageTitle": "D"},
+    ]
+    section = {"heading": "H", "imageHint": "", "markdown": "正文[2]", "sourceIndexes": []}
+    got = illustrate_mod.research_candidates(images, section)
+    assert [c["pageTitle"] for c in got] == ["C", "A", "B", "D"]
+    assert all("score" not in c for c in got)
+
+    # 无引用时保持资料阶段原始顺序
+    plain = illustrate_mod.research_candidates(images, {"heading": "H", "imageHint": ""})
+    assert [c["pageTitle"] for c in plain] == ["A", "B", "C", "D"]
 
 
 # ---------- 第 6 步：封面 ----------

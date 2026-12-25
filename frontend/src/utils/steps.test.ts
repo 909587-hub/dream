@@ -14,7 +14,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     id: 'p1',
     topic: '选题',
     notes: '',
-    requirements: { words: 2000, style: '专业', extra: '' },
+    requirements: { words: 2000, extra: '' },
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     step: 0,

@@ -1,8 +1,8 @@
 """第 4 步：按章节找配图。
 
-优先真实原图：搜新闻报道页/官网页 → 抓页面里的大图 → 校验可用性 → 打分排序
-              → 默认由视觉模型复核，没有达标原图时按章节生成示意图。
-自动选图按视觉匹配度筛选，未达到门槛的候选留给用户确认。
+优先复用资料搜集阶段保存的图片素材，再搜新闻报道页/官网页 → 抓页面里的大图 → 校验可用性
+→ 可选视觉审核判断是否合适；没有合适原图时按章节生成示意图。
+候选不做数值打分，排序以原始顺序和视觉审核结果为准。
 """
 
 from __future__ import annotations
@@ -14,17 +14,16 @@ import time
 from typing import Any
 
 from app.model_config import get_config
-from app.pipeline.common import js_num_out, noop, report
+from app.pipeline.common import noop, report
 from app.providers.image import download_asset, generate_image
 from app.providers.llm import complete, complete_json
 from app.providers.scrape import extract_images, host_of, probe_image
 from app.providers.search import search
 
-VISION_SYSTEM = """你在为文章章节挑选配图。看图后判断它是否真的贴合章节主题。
-只返回 JSON，以下五项各打 0 至 100 分：semantic 正文语义、subject 人物产品事件一致性、quality 清晰度构图、source 来源可信度、time 时间背景一致性。另给 reason（一句具体理由）与 caption（客观中文图注）。
-以画面为准，不把网页标题当成图片内容。不确定身份或时间时降低对应分数，广告、装饰图、仅行业相关的泛图不得高分。图表需核对指标、年份和单位。"""
-
-WEIGHTS = {"semantic": 45, "subject": 25, "quality": 15, "source": 10, "time": 5}
+VISION_SYSTEM = """你在为文章章节挑选配图。看图后判断它是否真的贴合章节主题，不需要打分。
+只返回 JSON：{"suitable": true, "reason": "一句具体理由", "caption": "客观中文图注"}。
+suitable 只能是 true 或 false。以画面为准，不把网页标题当成图片内容。
+广告、装饰图、仅行业相关的泛图、人物/产品/事件或时间明显不符的图片判为 false。"""
 
 SEARCH_TERMS_SYSTEM = (
     '根据正文提取主体、事件、时间及场景。仅输出 JSON {"zh":"中文检索词","en":"英文检索词"}。'
@@ -77,12 +76,16 @@ async def search_terms(article: dict, section: dict) -> list[str]:
         return [fallback, f"{article.get('title')} {section.get('heading')} 官方图片"]
 
 
-def cited_pages(section: dict, sources: list) -> list:
+def cited_indexes(section: dict) -> list[int]:
     indexes = [int(value) for value in re.findall(r"\[(\d{1,3})\]", section.get("markdown") or "")]
     indexes.extend(value for value in section.get("sourceIndexes") or [] if isinstance(value, int))
+    return list(dict.fromkeys(indexes))
+
+
+def cited_pages(section: dict, sources: list) -> list:
     return [
         sources[index]
-        for index in dict.fromkeys(indexes)
+        for index in cited_indexes(section)
         if 0 <= index < len(sources)
         and not sources[index].get("placeholder")
         and sources[index].get("url")
@@ -94,6 +97,34 @@ _B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 def _policy() -> Any:
     return get_config().imagePolicy
+
+
+def image_keys(item: dict[str, Any]) -> set[str]:
+    """候选图的去重键：同时看展示地址和远程原图地址。"""
+    keys: set[str] = set()
+    for key in ("imageUrl", "remoteUrl"):
+        value = item.get(key)
+        if isinstance(value, str) and value:
+            keys.add(value)
+    return keys
+
+
+def has_suitable(candidates: list[dict[str, Any]]) -> bool:
+    return any(item.get("visionOk") is True for item in candidates)
+
+
+def _vision_order(item: dict[str, Any]) -> int:
+    value = item.get("visionOk")
+    if value is True:
+        return 2
+    if value is False:
+        return 0
+    return 1
+
+
+def sort_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """视觉审核通过的排前，不合适的排后，未审核的保持原顺序居中。"""
+    return sorted(candidates, key=_vision_order, reverse=True)
 
 
 def _to_base36(n: int) -> str:
@@ -131,7 +162,6 @@ async def run_illustrate(
     options: dict | None = None,
 ) -> dict[str, Any]:
     options = options or {}
-    threshold = max(70, min(100, int(options.get("threshold") or 85)))
     policy = _policy()
     fallback = options.get("fallback", True) is True and policy.fallbackToGenerated is not False
     target = options.get("sectionId")
@@ -141,13 +171,13 @@ async def run_illustrate(
     sections = article.get("sections") or []
     if (target and target not in {item["id"] for item in sections}) or (generate and not target):
         raise ValueError("请选择有效章节")
-    reserved = {
-        item["imageUrl"]
-        for key, old in saved.items()
-        for item in old.get("candidates", [])
-        if item["id"] == old.get("chosenId")
-        and (old.get("locked") or (target and target != key) or item.get("kind") == "uploaded")
-    }
+    reserved: set[str] = set()
+    for key, old in saved.items():
+        for item in old.get("candidates", []):
+            if item.get("id") == old.get("chosenId") and (
+                old.get("locked") or (target and target != key) or item.get("kind") == "uploaded"
+            ):
+                reserved.update(image_keys(item))
     results: list[dict[str, Any]] = []
     degraded = False
     notes: dict[str, None] = {}
@@ -185,85 +215,87 @@ async def run_illustrate(
             },
         )
 
-        terms = [custom] if custom else await search_terms(article, sec)
-        pages = [] if custom else cited_pages(sec, sources or [])
         candidates: list[dict[str, Any]] = []
         seen = set(reserved)
+        queries: list[str] = []
+
+        # 1) 先使用资料搜集阶段保存的图片；合适时不再提取检索词或搜图
         if not custom and images:
             fresh = [
-                item for item in research_candidates(images, sec) if item["imageUrl"] not in seen
+                item for item in research_candidates(images, sec) if not (image_keys(item) & seen)
             ]
-            seen.update(item["imageUrl"] for item in fresh)
+            for item in fresh:
+                seen.update(image_keys(item))
             if verify and fresh:
                 await report(
                     on_progress,
                     {
                         "stage": "verify",
                         "index": i,
-                        "message": f"正在审核资料中提取的第 {i + 1} 节候选图（{len(fresh)} 张）…",
+                        "message": f"正在审核资料中保存的第 {i + 1} 节候选图（{len(fresh)} 张）…",
                     },
                 )
                 fresh = await vision_rank(fresh, sec, article)
             candidates.extend(fresh)
-            candidates.sort(
-                key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True
-            )
-        visited = set()
-        queries = []
-        for term in terms:
-            if candidates and (
-                not verify or candidates[0].get("visionFit", -1) >= (threshold if fallback else 70)
-            ):
-                break
-            queries.append(term)
-            try:
-                res = await search(term, limit=6, intent="image")
-            except Exception:
-                res = {"degraded": True, "note": "部分检索失败"}
-            degraded |= bool(res.get("degraded"))
-            if res.get("note"):
-                notes.setdefault(str(res["note"]), None)
-            pages.extend(hit for hit in res.get("hits", []) if not hit.get("placeholder"))
-            unique = {
-                page["url"]: page
-                for page in pages
-                if page.get("url") and page["url"] not in visited
-            }
-            batch = list(unique.values())[:5]
-            visited.update(page["url"] for page in batch)
-            pages = []
-            fresh = (
-                [
-                    item
-                    for item in await collect_from_pages(batch, sec)
-                    if item["imageUrl"] not in seen
-                ]
-                if batch
-                else []
-            )
-            seen.update(item["imageUrl"] for item in fresh)
-            if verify and fresh:
-                await report(
-                    on_progress,
-                    {
-                        "stage": "verify",
-                        "index": i,
-                        "message": f"正在审核第 {i + 1} 节的 {len(fresh)} 张图片…",
-                    },
+            candidates = sort_candidates(candidates)
+
+        # 2) 资料图不够或都不合适时，再按检索词搜新闻页/官网
+        need_search = True
+        if not custom and candidates:
+            need_search = verify and not has_suitable(candidates)
+        if need_search:
+            terms = [custom] if custom else await search_terms(article, sec)
+            pages = [] if custom else cited_pages(sec, sources or [])
+            visited = set()
+            for term in terms:
+                if not custom and candidates and (not verify or has_suitable(candidates)):
+                    break
+                queries.append(term)
+                try:
+                    res = await search(term, limit=6, intent="image")
+                except Exception:
+                    res = {"degraded": True, "note": "部分检索失败"}
+                degraded |= bool(res.get("degraded"))
+                if res.get("note"):
+                    notes.setdefault(str(res["note"]), None)
+                pages.extend(hit for hit in res.get("hits", []) if not hit.get("placeholder"))
+                unique = {
+                    page["url"]: page
+                    for page in pages
+                    if page.get("url") and page["url"] not in visited
+                }
+                batch = list(unique.values())[:5]
+                visited.update(page["url"] for page in batch)
+                pages = []
+                fresh = (
+                    [
+                        item
+                        for item in await collect_from_pages(batch, sec)
+                        if not (image_keys(item) & seen)
+                    ]
+                    if batch
+                    else []
                 )
-                fresh = await vision_rank(fresh, sec, article)
-            candidates.extend(fresh)
-            candidates.sort(
-                key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True
-            )
-            if candidates and (
-                not verify or candidates[0].get("visionFit", -1) >= (threshold if fallback else 70)
-            ):
-                break
+                for item in fresh:
+                    seen.update(image_keys(item))
+                if verify and fresh:
+                    await report(
+                        on_progress,
+                        {
+                            "stage": "verify",
+                            "index": i,
+                            "message": f"正在审核第 {i + 1} 节的 {len(fresh)} 张图片…",
+                        },
+                    )
+                    fresh = await vision_rank(fresh, sec, article)
+                candidates.extend(fresh)
+                candidates = sort_candidates(candidates)
+                if candidates and (not verify or has_suitable(candidates)):
+                    break
         candidates = candidates[: policy.candidatesPerSection or 6]
-        chosen = next((item for item in candidates if item.get("visionFit", -1) >= threshold), None)
+        chosen = next((item for item in candidates if item.get("visionOk") is True), None)
         if chosen:
-            reserved.add(chosen["imageUrl"])
+            reserved.update(image_keys(chosen))
         generated: dict[str, Any] | None = None
 
         uploaded = next((item for item in uploads if item["id"] == old.get("chosenId")), None)
@@ -327,17 +359,26 @@ def build_query(article: dict[str, Any], section: dict[str, Any]) -> str:
     return f"{article.get('title')} {section.get('heading')} 现场 照片"
 
 
+def is_usable_image(url: Any) -> bool:
+    """资料阶段保存的本地素材（/assets/…）或远程 http(s) 图片都可作为候选。"""
+    return isinstance(url, str) and (url.startswith("/assets/") or bool(re.match(r"^https?:", url)))
+
+
 def research_candidates(
     images: list[dict[str, Any]], section: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """把资料搜集阶段保存的图片转成当前章节的候选图并按章节打分。"""
+    """把资料搜集阶段保存的图片转成当前章节的候选图。
+
+    不做数值打分：正文/大纲引用的来源图片排前，其余保持资料阶段的原始顺序。
+    """
+    cited = set(cited_indexes(section))
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for im in images:
         if not isinstance(im, dict):
             continue
         url = im.get("imageUrl")
-        if not isinstance(url, str) or not re.match(r"^https?:", url) or url in seen:
+        if not is_usable_image(url) or url in seen:
             continue
         seen.add(url)
         candidate = {**im}
@@ -346,9 +387,8 @@ def research_candidates(
         candidate.setdefault("caption", im.get("pageTitle") or "")
         candidate.setdefault("siteName", host_of(im.get("pageUrl") or ""))
         candidate.setdefault("credit", build_credit(candidate))
-        candidate["score"] = score_candidate(candidate, section)
         out.append(candidate)
-    out.sort(key=lambda item: item["score"], reverse=True)
+    out.sort(key=lambda item: 0 if item.get("sourceIndex") in cited else 1)
     return out[: _policy().candidatesPerSection or 6]
 
 
@@ -368,8 +408,9 @@ async def _probe_one(im: dict[str, Any], min_width: int) -> dict[str, Any] | Non
 
 
 async def collect_from_pages(
-    pages: list[dict[str, Any]], section: dict[str, Any]
+    pages: list[dict[str, Any]], section: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
+    del section  # 不再按规则给图片打分，保留参数兼容现有调用
     policy = _policy()
     per = policy.candidatesPerSection or 6
 
@@ -410,63 +451,10 @@ async def collect_from_pages(
             candidate["height"] = im["height"]
         if "bytes" in im:
             candidate["bytes"] = im["bytes"]
-        candidate["score"] = score_candidate(im, section)
         candidate["credit"] = build_credit(im)
         out.append(candidate)
 
-    out.sort(key=lambda c: c["score"], reverse=True)
     return out[: policy.candidatesPerSection or 6]
-
-
-def score_candidate(im: dict[str, Any], section: dict[str, Any]) -> int | float:
-    policy = _policy()
-    score: int | float = im.get("score") or 0
-
-    # 权威站点加权——这正是"新闻报道、官网原图"的核心诉求
-    host = host_of(im.get("pageUrl") or "")
-    trusted = policy.trustedDomainHint or []
-    if any(host.endswith(d) for d in trusted):
-        score += 60
-    if re.search(r"\.(gov|edu)(\.[a-z]{2})?$", host):
-        score += 40
-
-    # 有图注的通常是正文配图，不是装饰图
-    caption = im.get("caption") or ""
-    if caption and len(caption) > 8:
-        score += 25
-
-    # 画面越大越可能是正文主图
-    width = im.get("width")
-    height = im.get("height")
-    if width:
-        if width >= 1600:
-            score += 30
-        elif width >= 1000:
-            score += 18
-        elif width >= 700:
-            score += 8
-
-    # 横图更适合文章配图
-    if width and height:
-        ratio = width / height
-        if 1.2 <= ratio <= 2.2:
-            score += 15
-        elif ratio < 0.7:
-            score -= 15
-
-    # 图注/标题与章节关键词重合
-    text = f"{im.get('caption') or ''} {im.get('pageTitle') or ''}"
-    for kw in keywords(section):
-        if len(kw) >= 2 and kw in text:
-            score += 10
-
-    return score
-
-
-def keywords(section: dict[str, Any]) -> list[str]:
-    src = f"{section.get('heading') or ''} {section.get('imageHint') or ''}"
-    found = re.findall(r"[\u4e00-\u9fa5]{2,6}", src) + re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", src)
-    return found[:12]
 
 
 def build_credit(im: dict[str, Any]) -> dict[str, str]:
@@ -478,7 +466,19 @@ def build_credit(im: dict[str, Any]) -> dict[str, str]:
     }
 
 
-# ---------- 视觉复核（可选，较慢） ----------
+# ---------- 视觉审核（可选，较慢） ----------
+
+
+def _suitable_value(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in {"true", "yes", "1", "是", "合适", "通过"}:
+            return True
+        if low in {"false", "no", "0", "否", "不合适", "不通过"}:
+            return False
+    return None
 
 
 async def _vision_one(
@@ -489,27 +489,21 @@ async def _vision_one(
             "vision",
             system=VISION_SYSTEM,
             prompt=build_vision_prompt(article, section, c),
-            images=[c["imageUrl"]],
+            images=[c.get("remoteUrl") or c["imageUrl"]],
         )
         m = re.search(r"\{.*\}", comp.text or "", re.DOTALL)
         if not m:
             return c
         v = json.loads(m.group(0))
-        if all(key in v for key in WEIGHTS):
-            scores = {key: float(v[key]) for key in WEIGHTS}
-            if not all(0 <= value <= 100 for value in scores.values()):
-                return c
-            fit = round(sum(scores[key] * weight for key, weight in WEIGHTS.items()) / 100)
-            if min(scores["semantic"], scores["subject"]) < 50:
-                fit = min(fit, 49)
-        else:
-            fit = float(v["fit"])
-        if not 0 <= fit <= 100:
+        if not isinstance(v, dict):
+            return c
+        suitable = _suitable_value(v.get("suitable"))
+        if suitable is None:
             return c
         return {
             **c,
-            "visionFit": js_num_out(fit),
-            "visionReason": v.get("reason") or "",
+            "visionOk": suitable,
+            "visionReason": str(v.get("reason") or ""),
             "caption": v.get("caption") or c.get("caption"),
         }
     except Exception:  # noqa: BLE001 — 视觉复核失败不影响原候选
@@ -526,8 +520,7 @@ async def vision_rank(
                 *(_vision_one(item, section, article) for item in candidates[start : start + 3])
             )
         )
-    merged.sort(key=lambda item: (item.get("visionFit", -1), item["score"]), reverse=True)
-    return merged
+    return sort_candidates(merged)
 
 
 # ---------- AI 生成兜底 ----------
@@ -552,6 +545,5 @@ async def make_illustration(
         "remoteUrl": img["url"],
         "caption": f"示意图：{section.get('heading')}",
         "siteName": "AI 生成",
-        "score": 0,
         "credit": {"text": f"示意图由 {img.get('model')} 生成，非真实照片", "url": ""},
     }

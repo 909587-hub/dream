@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { apiSend } from '../api/client'
-import AuthorPicker from './AuthorPicker.vue'
 import { defaultAuthor } from '../utils/authors'
 import { useStepJob } from '../composables/useStepJob'
 import { useProjectsStore } from '../stores/projects'
@@ -19,7 +18,6 @@ const { job } = useStepJob()
 const topic = ref(props.project.topic)
 const notes = ref(props.project.notes || '')
 const words = ref(props.project.requirements.words)
-const author = ref(props.project.requirements.author ?? defaultAuthor())
 
 const research = computed(() => props.project.research)
 const fields = {
@@ -66,8 +64,7 @@ async function start(): Promise<void> {
     ...props.project.requirements,
     brief: confirmed,
     words: Number(words.value) || props.project.requirements.words,
-    author: author.value,
-    style: author.value.style || '有观点、好读、有节奏',
+    author: defaultAuthor(),
   }
   try {
     await projects.updateMeta(props.project.id, { topic: t, notes: notes.value, requirements })
@@ -97,7 +94,6 @@ async function start(): Promise<void> {
       rows="2"
       placeholder="想强调的角度、必须覆盖的内容…"
     ></textarea>
-    <AuthorPicker v-model="author" />
     <div class="row">
       <div>
         <label>目标字数</label>

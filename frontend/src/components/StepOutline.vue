@@ -129,8 +129,28 @@ async function save(next: boolean): Promise<void> {
       <h3>文章信息</h3>
       <label>标题</label>
       <input v-model="draft.title" data-testid="outline-title" />
+      <div v-if="draft.titleCandidates?.length" class="title-candidates">
+        <span class="desc">标题候选（点击替换）：</span>
+        <button
+          v-for="(c, i) in draft.titleCandidates"
+          :key="i"
+          type="button"
+          class="btn"
+          data-testid="title-candidate"
+          :class="{ primary: c === draft.title }"
+          @click="draft.title = c"
+        >
+          {{ c }}
+        </button>
+      </div>
       <label>导语 / 副标题</label>
       <input v-model="draft.subtitle" />
+      <label>结尾提问（可选，正文结尾会留给读者）</label>
+      <input
+        v-model="draft.endingQuestion"
+        data-testid="outline-ending-question"
+        placeholder="一个与读者处境相关、能引发评论的具体问题"
+      />
       <div class="row">
         <div class="grow">
           <label>核心角度</label>
@@ -142,10 +162,6 @@ async function save(next: boolean): Promise<void> {
         </div>
       </div>
       <div class="row">
-        <div class="grow">
-          <label>语言风格</label>
-          <input v-model="draft.tone" />
-        </div>
         <div>
           <label>目标字数</label>
           <input v-model.number="draft.targetWords" type="number" />

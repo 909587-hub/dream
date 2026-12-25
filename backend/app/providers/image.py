@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -107,6 +108,33 @@ def guess_ext(url: str) -> str:
 
 def _safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "image"
+
+
+CONTENT_TYPE_EXT = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+}
+
+
+def ext_for_content_type(content_type: str) -> str:
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    return CONTENT_TYPE_EXT.get(ctype, ".jpg")
+
+
+def save_asset_bytes(data: bytes, name: str, ext: str = ".jpg") -> str:
+    """把图片字节直接落盘到 data/assets，返回可供前端访问的 /assets/xxx 路径。"""
+    safe_ext = ext.lower() if re.match(r"^\.[a-z0-9]{1,5}$", ext.lower()) else ".jpg"
+    dest = asset_dir() / f"{_safe_name(name)}{safe_ext}"
+    tmp = dest.with_name(f"{dest.name}.{uuid4().hex}.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return f"/assets/{dest.name}"
 
 
 async def download_asset(url: str, name: str) -> str:

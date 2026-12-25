@@ -6,8 +6,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-DEFAULT_STYLE = "专业、克制、有信息密度"
-
 
 class AuthorProfile(BaseModel):
     name: str = Field(min_length=1, max_length=80)
@@ -23,7 +21,6 @@ class RequirementsIn(BaseModel):
     brief: dict[str, str] | None = None
     author: AuthorProfile | None = None
     words: int = Field(default=2000, ge=100, le=100_000)
-    style: str = DEFAULT_STYLE
     extra: str = ""
     topicMeta: dict[str, Any] | None = None
 

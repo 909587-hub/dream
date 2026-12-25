@@ -91,11 +91,25 @@ def test_host_and_origin_and_entities() -> None:
         "http://169.254.169.254/latest/meta-data",
         "http://0.0.0.0/x",
         "http://[::1]/x",
+        "http://198.18.0.101/x",
     ],
 )
 def test_assert_public_url_blocks_private_ip(url: str) -> None:
     with pytest.raises(ScrapeBlocked, match="拒绝访问内网地址"):
         scrape.assert_public_url(url)
+
+
+def test_assert_public_url_allows_fake_ip_proxy_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TUN 代理 fake-IP 模式下，公网域名会解析到 198.18.0.0/15
+    monkeypatch.setattr(scrape, "_resolve_host", lambda host: ["198.18.0.101"])
+    scrape.assert_public_url("https://news.example.com/a")
+
+    # 混入真实内网地址时仍然拦截
+    monkeypatch.setattr(scrape, "_resolve_host", lambda host: ["198.18.0.101", "10.0.0.5"])
+    with pytest.raises(ScrapeBlocked, match="10.0.0.5"):
+        scrape.assert_public_url("https://mixed.example.com/a")
 
 
 @pytest.mark.parametrize(
@@ -152,16 +166,17 @@ HTML_PAGE = """<!doctype html>
 </body></html>"""
 
 
-def test_parse_images_scores_dedupes_and_filters() -> None:
+def test_parse_images_dedupes_prioritizes_and_filters() -> None:
     final = "https://news.example.com/2026/a.html"
     imgs = scrape.parse_images(HTML_PAGE, final)
-    assert [(im["imageUrl"], im["score"]) for im in imgs] == [
-        ("https://cdn.example.com/og.jpg", 100),
-        ("https://news.example.com/images/tw.jpg", 100),
-        ("https://cdn.example.com/fig-1.jpg", 80),
-        ("https://cdn.example.com/fig-2.jpg", 80),
-        ("https://cdn.example.com/big.jpg", 40),
+    assert [im["imageUrl"] for im in imgs] == [
+        "https://cdn.example.com/og.jpg",
+        "https://news.example.com/images/tw.jpg",
+        "https://cdn.example.com/fig-1.jpg",
+        "https://cdn.example.com/fig-2.jpg",
+        "https://cdn.example.com/big.jpg",
     ]
+    assert all("score" not in im for im in imgs)
     first = imgs[0]
     assert first["pageUrl"] == final
     assert first["pageTitle"] == "OG 标题 & 副题"
@@ -183,7 +198,7 @@ def test_parse_images_fallbacks() -> None:
     assert imgs[0]["siteName"] == "site.com"
     assert imgs[0]["imageUrl"] == "https://www.site.com/a.jpg"
     assert imgs[0]["caption"] == "A"
-    assert imgs[0]["score"] == 40
+    assert "score" not in imgs[0]
 
 
 @respx.mock
@@ -280,3 +295,130 @@ async def test_probe_image_timeout_and_private_host(public_dns: None) -> None:
         "ok": False,
         "reason": "拒绝访问内网地址：192.168.1.10",
     }
+
+
+@respx.mock
+async def test_fetch_image_returns_bytes(public_dns: None) -> None:
+    url = "https://cdn.example.com/a.png"
+    data = png_bytes(1280, 720)
+    respx.get(url).mock(
+        return_value=httpx.Response(200, content=data, headers={"content-type": "image/png"})
+    )
+    res = await scrape.fetch_image(url)
+    assert res["ok"] is True
+    assert res["data"] == data
+    assert res["imageUrl"] == url
+    assert res["finalUrl"] == url
+    assert res["bytes"] == len(data)
+    assert res["width"] == 1280
+    assert res["height"] == 720
+
+    bad = "https://cdn.example.com/small.png"
+    respx.get(bad).mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(300, 200), headers={"content-type": "image/png"}
+        )
+    )
+    assert (await scrape.fetch_image(bad))["ok"] is False
+
+
+# ---------- 网页正文提取 ----------
+
+ARTICLE_PAGE = """<!doctype html>
+<html><head>
+<title>页面标题</title>
+<meta property="og:title" content="文章标题 &amp; 副题">
+<meta property="og:site_name" content="示例网">
+<meta property="og:image" content="https://cdn.example.com/og.jpg">
+</head><body>
+<header><nav>首页 关于我们</nav></header>
+<article>
+<h1>文章标题</h1>
+<p>第一段正文，包含关键事实。</p>
+<p>第二段正文，<strong>加粗部分</strong>也会保留。</p>
+<script>var x = 1;</script>
+<figure><img src="https://cdn.example.com/fig.jpg" alt="图"><figcaption>图注</figcaption></figure>
+<blockquote><p>引用的一段话</p></blockquote>
+<p>第一段正文，包含关键事实。</p>
+</article>
+<footer>版权所有</footer>
+</body></html>"""
+
+
+def test_parse_page_extracts_clean_text_and_images() -> None:
+    final = "https://news.example.com/2026/a.html"
+    page = scrape.parse_page(ARTICLE_PAGE, final)
+    assert page["title"] == "文章标题 & 副题"
+    assert page["siteName"] == "示例网"
+    assert page["url"] == final
+    assert page["truncated"] is False
+    assert page["text"] == (
+        "文章标题\n\n第一段正文，包含关键事实。\n\n第二段正文， 加粗部分 也会保留。\n\n引用的一段话"
+    )
+    assert page["textLength"] == len(page["text"])
+    assert "首页" not in page["text"]
+    assert "版权所有" not in page["text"]
+    assert "var x" not in page["text"]
+    assert [im["imageUrl"] for im in page["images"]] == [
+        "https://cdn.example.com/og.jpg",
+        "https://cdn.example.com/fig.jpg",
+    ]
+    one = scrape.parse_page(ARTICLE_PAGE, final, image_limit=1)
+    assert [im["imageUrl"] for im in one["images"]] == ["https://cdn.example.com/og.jpg"]
+
+
+def test_parse_page_falls_back_to_paragraph_div_and_truncates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    html = (
+        "<html><head><title>T</title></head><body>"
+        "<div><p>段落一</p><p>段落二</p></div>"
+        "<div><p>主内容一</p><p>主内容二</p><p>主内容三</p></div>"
+        "</body></html>"
+    )
+    page = scrape.parse_page(html, "https://www.site.com/p/1")
+    assert page["title"] == "T"
+    assert page["siteName"] == "site.com"
+    assert page["text"] == "主内容一\n\n主内容二\n\n主内容三"
+
+    monkeypatch.setattr(scrape, "MAX_PAGE_TEXT", 10)
+    small = scrape.parse_page(html, "https://www.site.com/p/1")
+    assert small["truncated"] is True
+    assert small["text"] == "主内容一\n\n主内容二"
+    assert small["textLength"] == len("主内容一\n\n主内容二\n\n主内容三")
+
+
+@respx.mock
+async def test_fetch_page_ok_and_failures(public_dns: None) -> None:
+    respx.get("https://news.example.com/a").mock(
+        return_value=httpx.Response(
+            200, text=ARTICLE_PAGE, headers={"content-type": "text/html; charset=utf-8"}
+        )
+    )
+    res = await scrape.fetch_page("https://news.example.com/a", image_limit=1)
+    assert res["ok"] is True
+    assert res["url"] == "https://news.example.com/a"
+    assert "第一段正文" in res["text"]
+    assert len(res["images"]) == 1
+
+    respx.get("https://news.example.com/403").mock(
+        return_value=httpx.Response(403, text="no", headers={"content-type": "text/html"})
+    )
+    assert await scrape.fetch_page("https://news.example.com/403") == {
+        "ok": False,
+        "reason": "HTTP 403",
+    }
+
+    respx.get("https://news.example.com/json").mock(return_value=httpx.Response(200, json={}))
+    blocked = await scrape.fetch_page("https://news.example.com/json")
+    assert blocked["ok"] is False
+    assert "非 HTML 页面" in blocked["reason"]
+
+    respx.get("https://news.example.com/evil").mock(
+        return_value=httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+    )
+    secret = respx.get("http://127.0.0.1/secret").mock(return_value=httpx.Response(200, text="x"))
+    evil = await scrape.fetch_page("https://news.example.com/evil")
+    assert evil["ok"] is False
+    assert "拒绝访问内网地址" in evil["reason"]
+    assert not secret.called

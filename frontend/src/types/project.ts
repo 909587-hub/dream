@@ -7,6 +7,30 @@ export interface SourceHit {
   angle?: string
   index?: number
   placeholder?: boolean
+  content?: string
+  contentStatus?: 'ok' | 'failed' | 'empty' | 'skipped' | string
+  contentError?: string
+  contentLength?: number
+  contentTruncated?: boolean
+  finalUrl?: string
+}
+
+export interface ResearchImage {
+  id: string
+  kind?: string
+  imageUrl: string
+  remoteUrl?: string
+  saved?: boolean
+  sourceIndex?: number
+  pageUrl?: string
+  pageTitle?: string
+  pageDate?: string
+  caption?: string
+  siteName?: string
+  width?: number
+  height?: number
+  bytes?: number
+  credit?: IllustrationCredit
 }
 
 export interface DigestFact {
@@ -33,6 +57,7 @@ export interface Research {
   topic: string
   angles: string[]
   sources: SourceHit[]
+  images?: ResearchImage[]
   digest: ResearchDigest | null
   degraded: boolean
   note: string
@@ -50,10 +75,11 @@ export interface OutlineSection {
 
 export interface Outline {
   title: string
+  titleCandidates?: string[]
   subtitle: string
+  endingQuestion?: string
   angle: string
   audience: string
-  tone: string
   targetWords: number
   sections: OutlineSection[]
 }
@@ -90,12 +116,13 @@ export interface IllustrationCandidate {
   pageTitle?: string
   caption?: string
   siteName?: string
+  sourceIndex?: number
+  saved?: boolean
   width?: number
   height?: number
   bytes?: number
-  score?: number
   credit?: IllustrationCredit
-  visionFit?: number | null
+  visionOk?: boolean | null
   visionReason?: string
 }
 
@@ -175,7 +202,6 @@ export interface Requirements {
   brief?: Record<string, string>
   author?: Author | null
   words: number
-  style: string
   extra: string
   topicMeta?: {
     keywords?: string[]

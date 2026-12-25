@@ -93,7 +93,7 @@ async function generate(): Promise<void> {
   <aside class="card step-actions" aria-label="正文操作栏">
     <h3>正文</h3>
     <p class="desc">
-      3000 字以内整篇写作，长文分节起草。生成后直接返回正文，不自动审读或修订。
+      整篇一次写成，保持全文连贯。生成后直接返回正文，不自动审读或修订。
     </p>
     <div v-if="editing" class="acts">
       <button class="btn primary" data-testid="save-article" :disabled="saving" @click="saveEdit">

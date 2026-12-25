@@ -28,6 +28,8 @@ RESEARCH: dict[str, Any] = {
             "site": "s.com",
             "date": "2026-01-01",
             "snippet": "摘要一",
+            "content": "来源一的完整正文，包含成本结构数据。",
+            "contentStatus": "ok",
         },
         {
             "title": "来源二",
@@ -35,6 +37,8 @@ RESEARCH: dict[str, Any] = {
             "site": "t.com",
             "date": "",
             "snippet": "摘要二",
+            "content": "来源二的完整正文。",
+            "contentStatus": "ok",
         },
     ],
     "digest": {
@@ -53,7 +57,6 @@ OUTLINE: dict[str, Any] = {
     "subtitle": "副标题",
     "angle": "成本结构决定降价空间",
     "audience": "公众号读者",
-    "tone": "克制",
     "targetWords": 2000,
     "sections": [
         {
@@ -273,11 +276,34 @@ def test_outline_preview_uses_same_prompt_as_execution(client: TestClient, regis
     assert call["role"] == "outline"
     assert "公众号主编" in call["system"]
     assert "创作方向：" in call["prompt"]
-    assert "来源一 — 摘要一" in call["prompt"]
+    assert "来源一的完整正文，包含成本结构数据。" in call["prompt"]
     assert "来源一" in call["prompt"]
+    assert "摘要一" not in call["prompt"]
+    assert "事实一" not in call["prompt"] and "资料概述" not in call["prompt"]
     inputs = {i["key"]: i for i in data["inputs"]}
     assert inputs["research"]["present"] is True
     assert "2 条资料" in inputs["research"]["summary"]
+    assert "2 条含正文" in inputs["research"]["summary"]
+    assert "style" not in inputs["requirements"]["value"]
+    assert "tone" not in [o["key"] for o in data["outputs"]]
+
+
+def test_previews_use_default_author_override(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    old_author = {"name": "旧角色", "style": "旧风格"}
+    new_author = {"name": "阑夕（科技观察）", "style": "观察体商业评论", "habits": "判断先行"}
+    client.put(
+        f"/api/projects/{pid}",
+        json={"requirements": {"words": 2000, "author": old_author}},
+    )
+
+    for skill in ("research", "outline", "content"):
+        data = _preview(client, pid, skill, {"author": new_author})
+        prompts = "\n".join(c.get("prompt", "") for c in data["calls"])
+        assert "创作角色：阑夕（科技观察）" in prompts, skill
+        assert "语言风格：观察体商业评论" in prompts, skill
+        assert "写作习惯：判断先行" in prompts, skill
+        assert "旧风格" not in prompts, skill
 
 
 def test_outline_preview_without_research_warns(client: TestClient) -> None:
@@ -295,28 +321,35 @@ def test_content_preview_short_mode(client: TestClient, register: Any) -> None:
     assert [c["key"] for c in calls] == ["write"]
     assert calls[0]["role"] == "writer"
     assert "公众号读者" in calls[0]["system"]
-    assert "参考素材（按需取用，引用具体数据或原话时带 [n] 标注）：" in calls[0]["prompt"]
+    assert "参考素材（资料原文，全部可用资料都在这里" in calls[0]["prompt"]
     assert "[0] 来源一" in calls[0]["prompt"]
-    assert "素材要点：\n- 事实一 [0]" in calls[0]["prompt"]
+    # 来源二没有被大纲 sourceIndexes 提到，也要进入正文提示词
+    assert "[1] 来源二" in calls[0]["prompt"]
+    assert "来源一的完整正文，包含成本结构数据。" in calls[0]["prompt"]
+    assert "摘要一" not in calls[0]["prompt"]
+    assert "素材要点" not in calls[0]["prompt"] and "可用引述" not in calls[0]["prompt"]
+    assert "- 事实一 [0]" not in calls[0]["prompt"]
     assert "某人：「原话」" not in calls[0]["prompt"]
     assert "缺数据" not in calls[0]["prompt"]
     assert "原始选题：AI 芯片价格战背后的算力账" in calls[0]["prompt"]
-    assert any("素材引用范围：1 条" in n for n in data["notes"])
+    assert any("可用素材：2 条" in n for n in data["notes"])
     assert [o["key"] for o in data["outputs"]][-1] == "words"
 
 
-def test_content_preview_long_mode_uses_section_prompt(client: TestClient, register: Any) -> None:
+def test_content_preview_long_article_uses_whole_prompt(client: TestClient, register: Any) -> None:
     long_outline = {**OUTLINE, "targetWords": 4200}
     pid = _seed(client, register, outline=long_outline)
     data = _preview(client, pid, "content")
-    assert data["params"] == {"mode": "sections", "targetWords": 4200}
-    calls = {c["key"]: c for c in data["calls"]}
-    assert calls["write_section"]["system"].startswith("你是这篇文章的作者")
-    assert "现在写第 1 节：价格战怎么打起来的" in calls["write_section"]["prompt"]
-    assert "已写正文" not in calls["write_section"]["prompt"]
-    assert "前言约" in calls["intro"]["prompt"]
-    assert calls["intro"]["role"] == "writer"
-    assert any("分节写作模式" in n for n in data["notes"])
+    assert data["params"] == {"mode": "full", "targetWords": 4200}
+    assert [c["key"] for c in data["calls"]] == ["write"]
+    call = data["calls"][0]
+    assert call["system"].startswith("你是指定角色本人")
+    assert "一次写成完整文章" in call["system"]
+    assert "1. （id：s1）价格战怎么打起来的" in call["prompt"]
+    assert "2. （id：s2）成本从哪里省" in call["prompt"]
+    assert "全文含前言和小标题共约4200字" in call["prompt"]
+    assert any("整篇写作模式：目标 4200 字，一次写成完整文章" in n for n in data["notes"])
+    assert not any("分节写作模式" in n for n in data["notes"])
 
 
 def test_content_preview_missing_outline_is_not_ready(client: TestClient) -> None:

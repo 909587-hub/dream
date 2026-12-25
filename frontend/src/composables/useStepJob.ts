@@ -1,7 +1,10 @@
 import { useJobStore, JobCanceledError } from '../stores/job'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
+import { defaultAuthor } from '../utils/authors'
 import type { JobStep } from '../types/project'
+
+const AUTHOR_STEPS: ReadonlySet<JobStep> = new Set(['research', 'outline', 'content'])
 
 /** 跑一个步骤任务：统一处理 busy、进度、报错，成功后刷新当前项目与列表 */
 export function useStepJob() {
@@ -21,8 +24,11 @@ export function useStepJob() {
     const project = projects.current
     if (!project || job.busyFor(project.id)) return false
     const projectId = project.id
+    const finalParams = AUTHOR_STEPS.has(step)
+      ? { author: defaultAuthor(), ...params }
+      : params
     try {
-      await job.run(projectId, step, params)
+      await job.run(projectId, step, finalParams)
       await refreshAfterJob(projectId)
       return true
     } catch (e) {

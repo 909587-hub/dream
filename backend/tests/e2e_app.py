@@ -180,7 +180,6 @@ async def fake_outline(
         "subtitle": "从成本结构看价格战的来龙去脉",
         "angle": "解释价格战背后的算力成本账",
         "audience": "泛科技读者",
-        "tone": requirements.get("style") or "专业、克制",
         "targetWords": words,
         "sections": [
             {
@@ -295,9 +294,8 @@ async def fake_illustrate(
                 "width": 1200,
                 "height": 800,
                 "bytes": 2048,
-                "score": 120,
                 "credit": {"text": "图：example.com", "url": "https://example.com/news/1"},
-                "visionFit": 88 if verify else None,
+                "visionOk": True if verify else None,
                 "visionReason": "画面与章节主题相关" if verify else "",
             },
             {
@@ -312,9 +310,8 @@ async def fake_illustrate(
                 "width": 1280,
                 "height": 720,
                 "bytes": 2048,
-                "score": 100,
                 "credit": {"text": "图：example.com", "url": "https://example.com/news/2"},
-                "visionFit": 76 if verify else None,
+                "visionOk": False if verify else None,
                 "visionReason": "画面基本贴题" if verify else "",
             },
             {
@@ -325,7 +322,6 @@ async def fake_illustrate(
                 "siteName": "",
                 "width": 1200,
                 "height": 800,
-                "score": 0,
                 "credit": {"text": "AI 生成示意图", "url": ""},
             },
         ]

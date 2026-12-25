@@ -11,9 +11,8 @@ from app.pipeline.illustrate import (
     build_credit,
     build_query,
     hash_id,
-    keywords,
-    score_candidate,
 )
+from app.pipeline.materials import format_materials, usable_source_indexes
 from app.providers.llm import LLMError, parse_loose_json
 
 # ---------- parse_loose_json ----------
@@ -82,6 +81,19 @@ async def test_normalize_outline_requires_section() -> None:
         await outline.normalize_outline({})
 
 
+async def test_normalize_outline_keeps_title_candidates_and_ending_question() -> None:
+    got = await outline.normalize_outline(
+        {
+            "title": "标题",
+            "titleCandidates": [" 候选一 ", "", "候选二", "候选三", "候选四", "候选五", "候选六"],
+            "endingQuestion": " 你会怎么选？ ",
+            "sections": [{"heading": "第一节"}],
+        }
+    )
+    assert got["titleCandidates"] == ["候选一", "候选二", "候选三", "候选四", "候选五"]
+    assert got["endingQuestion"] == "你会怎么选？"
+
+
 # ---------- 配图打分 ----------
 
 
@@ -90,12 +102,6 @@ def test_hash_id_matches_js() -> None:
     assert hash_id("中文图片/测试.png") == "img6cu6bk"
     assert hash_id("https://x.com/😀.jpg") == "img15mf5kg"
     assert hash_id("") == "img45h"
-
-
-def test_keywords() -> None:
-    kws = keywords({"heading": "人工智能 芯片", "imageHint": "NVIDIA GPU 发布会"})
-    # 与旧版一致：中文关键词先出现，再是英文词
-    assert kws == ["人工智能", "芯片", "发布会", "NVIDIA", "GPU"]
 
 
 def test_build_query_and_credit() -> None:
@@ -108,43 +114,6 @@ def test_build_query_and_credit() -> None:
         "text": "图片来源：example.com",
         "url": "https://www.example.com/a",
     }
-
-
-def test_score_candidate_trusted_large_landscape() -> None:
-    im = {
-        "score": 40,
-        "pageUrl": "https://news.gov.cn/news/1.html",
-        "caption": "这是一张很长的图片说明文字",
-        "width": 1600,
-        "height": 900,
-        "pageTitle": "人工智能 新进展",
-    }
-    section = {"heading": "人工智能", "imageHint": ""}
-    # 40 + 60(信任域名 gov.cn) + 40(gov 正则) + 25(图注) + 30(>=1600) + 15(横图) + 10(关键词)
-    assert score_candidate(im, section) == 220
-    # hostOf 会去掉 www.，所以 www.gov.cn → gov.cn 只吃到信任域名 +60，不吃 gov 正则 +40
-    im_www = {**im, "pageUrl": "https://www.gov.cn/news/1.html"}
-    assert score_candidate(im_www, section) == 180
-
-
-def test_score_candidate_portrait_penalty() -> None:
-    im = {
-        "score": 40,
-        "pageUrl": "https://example.com/1.html",
-        "caption": "",
-        "width": 600,
-        "height": 1000,
-    }
-    assert score_candidate(im, {"heading": "其他", "imageHint": ""}) == 25
-    im2 = {
-        "score": 0,
-        "pageUrl": "https://example.com/1.html",
-        "caption": "短",
-        "width": 1000,
-        "height": 500,
-    }
-    # 18(>=1000) + 15(横图 2.0) = 33
-    assert score_candidate(im2, {"heading": "其他", "imageHint": ""}) == 33
 
 
 # ---------- 封面纯函数 ----------
@@ -275,3 +244,69 @@ def test_layout_unknown_theme_renders_clean_but_keeps_option() -> None:
     assert got["theme"] == "bogus"
     assert "--bg:#ffffff" in got["html"]
     assert layout.run_layout(article)["theme"] == "clean"
+
+
+# ---------- 资料正文素材 ----------
+
+
+def test_format_materials_prefers_full_content_and_keeps_indexes() -> None:
+    sources = [
+        {"title": "占位", "placeholder": True, "content": "不应出现"},
+        {
+            "title": "来源一",
+            "site": "a.com",
+            "date": "2026-01-01",
+            "snippet": "摘要一",
+            "content": "完整正文一",
+        },
+        {"title": "来源二", "site": "b.com", "snippet": "摘要二", "content": ""},
+    ]
+    text = format_materials(sources, [1, 2])
+    assert "[1] 来源一（a.com | 2026-01-01）\n完整正文一" in text
+    assert "摘要一" not in text
+    assert "[2] 来源二（b.com）\n（未保存全文，以下仅为检索摘要）\n摘要二" in text
+    assert "占位" not in text and "不应出现" not in text
+
+
+def test_format_materials_skips_placeholders_and_respects_budget() -> None:
+    long_text = "甲" * 5000
+    sources = [
+        {"title": "A", "content": long_text},
+        {"title": "B", "content": long_text},
+        {"title": "C", "content": long_text},
+    ]
+    text = format_materials(sources, None, total_chars=600, per_source_chars=250)
+    blocks = text.split("\n\n")
+    assert len(blocks) == 3
+    assert all("正文较长，以下为原文节选" in block for block in blocks)
+    assert all(block.count("甲") == 200 for block in blocks)
+    assert format_materials([], None) == ""
+    assert format_materials([{"title": "空"}], [0]).startswith("[0] 空\n（未抓到正文")
+
+
+def test_usable_source_indexes_skips_placeholders_and_empty_sources() -> None:
+    sources = [
+        {"title": "正文", "content": "完整正文"},
+        {"title": "仅摘要", "content": "  ", "snippet": "检索摘要"},
+        {"title": "空", "content": "", "snippet": ""},
+        {"title": "占位", "placeholder": True, "content": "不应使用"},
+        "bad",
+    ]
+    assert usable_source_indexes({"sources": sources}) == [0, 1]
+    assert usable_source_indexes({}) == []
+
+
+def test_format_materials_gives_preferred_sources_more_room_but_keeps_all() -> None:
+    sources = [
+        {"title": "重点", "content": "甲" * 5000},
+        {"title": "普通", "content": "乙" * 5000},
+    ]
+    text = format_materials(sources, None, total_chars=500, per_source_chars=450, preferred=[0])
+    blocks = text.split("\n\n")
+    assert len(blocks) == 2
+    assert blocks[0].count("甲") == 400
+    assert blocks[1].count("乙") == 100
+    assert "重点" in blocks[0] and "普通" in blocks[1]
+
+    even = format_materials(sources, None, total_chars=500, per_source_chars=450)
+    assert [block.count("甲") + block.count("乙") for block in even.split("\n\n")] == [250, 250]

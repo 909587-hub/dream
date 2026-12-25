@@ -8,7 +8,6 @@ from app.model_config import get_config
 from app.pipeline.illustrate import (
     SEARCH_TERMS_SYSTEM,
     VISION_SYSTEM,
-    WEIGHTS,
     build_generated_prompt,
     build_search_terms_prompt,
     build_vision_prompt,
@@ -29,8 +28,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "illustrate",
     "name": "寻找/生成配图",
-    "version": "1.2.0",
-    "description": "逐节为文章配图：优先复用资料搜集阶段提取的图片素材，再提取检索词并搜索新闻页/官网，抓取并校验图片，按规则打分；可选视觉审核；没有达标原图时可按章节生成 AI 示意图。",
+    "version": "1.3.0",
+    "description": "逐节为文章配图：优先复用资料搜集阶段保存的图片素材，不合适时再提取检索词并搜索新闻页/官网，抓取并校验图片；可选视觉审核判断是否合适；没有合适原图时可按章节生成 AI 示意图。",
     "step": "illustrate",
     "runnable": True,
     "requires": ["article"],
@@ -50,7 +49,6 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     research = arts.get("research") if isinstance(arts.get("research"), dict) else None
 
     policy = get_config().imagePolicy
-    threshold = max(70, min(100, int(params.get("threshold") or 85)))
     verify = bool(params.get("verify", True))
     fallback = params.get("fallback", True) is True and policy.fallbackToGenerated is not False
     target = params.get("sectionId")
@@ -98,7 +96,6 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             "配图设置 / 任务参数",
             {
                 "verify": verify,
-                "threshold": threshold,
                 "fallback": fallback,
                 "generate": generate,
                 "sectionId": target,
@@ -106,7 +103,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             },
             required=False,
             summary=(
-                f"视觉审核{'开' if verify else '关'} · 自动选图阈值 {threshold} · "
+                f"视觉审核{'开' if verify else '关'} · "
                 f"{'自动生成示意图' if fallback else '不生成示意图'}"
                 + (f" · 仅处理章节 {target}" if target else "")
                 + (" · 直接生成" if generate else "")
@@ -141,16 +138,16 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             present=bool(research and research.get("images")),
             required=False,
             summary=f"{len((research or {}).get('images') or [])} 张资料图片会先参与本节候选与视觉审核",
-            note="资料阶段已校验的图片优先作为候选，未达阈值时再按检索词搜图；自定义检索词或直接生成时不使用",
+            note="资料阶段已保存的图片优先作为候选，没有合适图片时再按检索词搜图；自定义检索词或直接生成时不使用",
         ),
     ]
 
     calls: list[dict[str, Any]] = []
     warnings: list[str] = []
     notes: list[str] = [
-        f"候选图规则打分：权威站点 / 政府教育域名 / 有图注 / 画面尺寸 / 横图比例 / 标题关键词重合；"
-        f"视觉审核五维权重 {' / '.join(f'{k} {v}%' for k, v in WEIGHTS.items())}。",
-        "视觉审核要求每张图 semantic 与 subject 均不低于 50 分，否则贴合分最高记 49。",
+        "候选图不做数值打分：先使用资料搜集阶段保存的图片，正文/大纲引用的来源图片排前；"
+        "需要时再用检索词搜索页面抓图。",
+        "视觉审核只判断是否合适（suitable=true/false）并给出理由与图注，不给图片打分。",
     ]
 
     if not article or not sections:
@@ -180,7 +177,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
                     {"key": "en", "label": "英文检索词", "type": "string"},
                 ],
                 note=(
-                    f"每节调用一次，共 {len(sections)} 节；以下为"
+                    f"资料图片不存在或不合适时才会调用，最多 {len(sections)} 节；以下为"
                     f"{'目标章节' if target_section else '第 1 节'}「{focus.get('heading')}」的提示词。"
                     "返回为空或失败时退回使用画面建议作为检索词。"
                 ),
@@ -214,15 +211,11 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
                     },
                 ),
                 output_fields=[
-                    {"key": "semantic", "label": "正文语义 0-100", "type": "number"},
-                    {"key": "subject", "label": "主体一致性 0-100", "type": "number"},
-                    {"key": "quality", "label": "清晰度构图 0-100", "type": "number"},
-                    {"key": "source", "label": "来源可信度 0-100", "type": "number"},
-                    {"key": "time", "label": "时间背景一致性 0-100", "type": "number"},
+                    {"key": "suitable", "label": "是否合适", "type": "boolean"},
                     {"key": "reason", "label": "具体理由", "type": "string"},
                     {"key": "caption", "label": "客观图注", "type": "string"},
                 ],
-                note="每张候选图都要连同图片一起提交给视觉模型；贴合分达到阈值才会自动选中，否则留给人工确认。",
+                note="每张候选图都要连同图片一起提交给视觉模型；审核通过的首张图片自动选用，否则留给人工确认或兜底生成。",
             )
         )
     elif not verify and not generate:
@@ -244,8 +237,8 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
                     "仅为选定章节生成。"
                     if generate
                     else (
-                        f"章节没有原图或原图贴合分未达到 {threshold}（未开启视觉审核时为 70）时触发，"
-                        "作为兜底生成；以下为第 1 节/目标节的提示词示例。"
+                        "章节没有原图或视觉审核均不合适时触发，作为兜底生成；"
+                        "以下为第 1 节/目标节的提示词示例。"
                     )
                 ),
             )
@@ -254,7 +247,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         notes.append("未开启自动生成示意图：找不到合适原图时只保留候选供人工选择。")
 
     warnings.append(
-        f"实际提交的视觉审核与生图次数取决于运行时找到的候选图；阈值 {threshold}、"
+        "实际提交的视觉审核与生图次数取决于运行时找到的候选图；"
         f"{'开启' if verify else '关闭'}视觉审核、{'开启' if fallback else '关闭'}自动兜底。"
     )
     if locked:
@@ -268,7 +261,6 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         calls=calls,
         params={
             "verify": verify,
-            "threshold": threshold,
             "fallback": fallback,
             "sectionId": target,
             "generate": generate,

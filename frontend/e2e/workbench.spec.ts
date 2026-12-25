@@ -199,13 +199,20 @@ test('main flow: create → research → outline → content → illustrate → 
         .evaluate((img: HTMLImageElement) => img.naturalWidth),
     )
     .toBeGreaterThan(0)
-  await expect(ill1.getByTestId('cand-s1-0')).toContainText('88 分 · 推荐')
+  await expect(ill1.getByTestId('cand-s1-0')).toContainText('审核通过')
 
-  // 换第二张候选
-  await ill1.getByTestId('cand-s1-1').click()
+  // 点击图片查看大图，不影响当前选用
+  await ill1.getByTestId('cand-s1-0').locator('img').click()
+  await expect(page.getByTestId('lightbox')).toBeVisible()
+  await page.getByTestId('lightbox').click()
+  await expect(page.getByTestId('lightbox')).toBeHidden()
+  await expect(ill1.getByTestId('cand-s1-0')).toHaveClass(/on/)
+
+  // 换第二张候选（点击卡片信息区）
+  await ill1.getByTestId('cand-s1-1').locator('.cap').click()
   await expect(ill1.getByTestId('cand-s1-1')).toHaveClass(/on/)
   await expect(ill1.getByTestId('cand-s1-0')).not.toHaveClass(/on/)
-  await expect(ill1.getByTestId('cand-s1-1')).toContainText('76 分 · 待确认')
+  await expect(ill1.getByTestId('cand-s1-1')).toContainText('不合适')
 
   await page.getByTestId('next-layout').click()
   await expect(page.getByTestId('run-layout')).toBeVisible()
@@ -365,6 +372,7 @@ test('home lists recent projects and settings shows model/search/catalog details
   await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible()
 
   // ---------- 模型管理（读写临时配置副本，不影响仓库文件） ----------
+  await page.getByTestId('settings-tab-models').click()
   await expect(page.getByTestId('model-admin')).toBeVisible()
   await expect(page.getByTestId('role-row-research')).toContainText('资料搜集（需联网）')
   await expect(page.getByTestId('role-row-outline')).toContainText('大纲生成')
@@ -408,10 +416,12 @@ test('home lists recent projects and settings shows model/search/catalog details
   await expect(page.getByTestId('provider-card-e2e-prov')).toHaveCount(0)
 
   const search = page.locator('.kv').first()
+  await page.getByTestId('settings-tab-system').click()
   await expect(search).toContainText('方舟联网搜索')
   await expect(search).toContainText('? 待实测')
   await expect(search).toContainText('离线占位')
 
+  await page.getByText('查看可用项与配图参数').click()
   await expect(page.getByText('纸张米（paper）')).toBeVisible()
   await expect(page.getByText('写实摄影（photo）')).toBeVisible()
   await expect(page.getByText('优先原图')).toBeVisible()

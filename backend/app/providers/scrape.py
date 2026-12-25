@@ -1,8 +1,8 @@
-"""网页原图抓取与校验。
+"""网页正文、原图抓取与校验。
 
 - 抓取前做 SSRF 防护：只允许 http(s)，DNS 解析结果必须全部是公网地址；
   手动跟随重定向并逐跳校验；限制响应体大小。
-- BeautifulSoup + lxml 解析 HTML，提取 og:image / figure+figcaption / img（含 srcset）。
+- BeautifulSoup + lxml 解析 HTML，提取正文文本、og:image / figure+figcaption / img（含 srcset）。
 - 图片宽高直接读文件头（PNG/GIF/WebP/JPEG），不依赖图像库。
 """
 
@@ -23,7 +23,27 @@ UA = (
 )
 MAX_HTML_BYTES = 4 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_PAGE_TEXT = 50000
 MAX_REDIRECTS = 3
+
+NOISE_TAGS = (
+    "script",
+    "style",
+    "noscript",
+    "template",
+    "svg",
+    "iframe",
+    "form",
+    "nav",
+    "footer",
+    "header",
+    "aside",
+    "button",
+    "input",
+    "select",
+    "textarea",
+)
+TEXT_BLOCK_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "li", "pre")
 
 JUNK_RE = re.compile(
     r"(sprite|logo|icon|favicon|avatar|placeholder|blank|spacer|pixel|tracking|"
@@ -54,6 +74,18 @@ def is_public_ip(ip: str) -> bool:
     return bool(addr.is_global)
 
 
+# Clash / Surge 等 TUN 代理的 fake-IP 模式会把域名解析到 198.18.0.0/15，
+# 实际连接由代理转发到真实目标；只对域名解析结果放行，字面量 IP 仍然拦截。
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def is_fake_proxy_ip(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in _FAKE_IP_NET
+    except ValueError:
+        return False
+
+
 def assert_public_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
@@ -78,7 +110,7 @@ def assert_public_url(url: str) -> None:
     if not ips:
         raise ScrapeBlocked(f"域名解析失败：{host}")
     for ip in ips:
-        if not is_public_ip(ip):
+        if not is_public_ip(ip) and not is_fake_proxy_ip(ip):
             raise ScrapeBlocked(f"拒绝访问内网地址：{host} -> {ip}")
 
 
@@ -251,14 +283,12 @@ def parse_images(html: str, final_url: str, *, limit: int = 8) -> list[dict[str,
 
     found: dict[str, dict[str, Any]] = {}
 
-    def add(raw: str, caption: str, score: int) -> None:
+    def add(raw: str, caption: str) -> None:
         abs_url = absolutize(raw, final_url)
         if not abs_url or not looks_like_content_image(abs_url):
             return
         prev = found.get(abs_url)
         if prev is not None:
-            if score > prev["score"]:
-                prev["score"] = score
             if not prev["caption"] and caption:
                 prev["caption"] = caption.strip()[:200]
             return
@@ -268,27 +298,26 @@ def parse_images(html: str, final_url: str, *, limit: int = 8) -> list[dict[str,
             "pageTitle": page_title,
             "siteName": site_name,
             "caption": (caption or "").strip()[:200],
-            "score": score,
         }
 
-    # 1) og:image / twitter:image —— 媒体给出的首图，权重最高
+    # 1) og:image / twitter:image —— 媒体给出的首图，优先提取
     for key in ("og:image", "og:image:secure_url", "twitter:image", "twitter:image:src"):
         v = _meta_value(soup, key)
         if v:
-            add(v, page_title, 100)
+            add(v, page_title)
 
     # 2) <figure> 里的图 + <figcaption>
     for fig in soup.find_all("figure"):
         cap_tag = fig.find("figcaption")
         cap = decode_entities(cap_tag.get_text(" ", strip=True)) if cap_tag is not None else ""
         for src, _alt in _img_srcs(fig):
-            add(src, cap, 80)
+            add(src, cap)
 
     # 3) 正文里的普通 <img>
     for src, alt in _img_srcs(soup):
-        add(src, decode_entities(alt), 40)
+        add(src, decode_entities(alt))
 
-    return sorted(found.values(), key=lambda c: c["score"], reverse=True)[:limit]
+    return list(found.values())[:limit]
 
 
 async def extract_images(url: str, *, limit: int = 8) -> list[dict[str, Any]]:
@@ -298,6 +327,119 @@ async def extract_images(url: str, *, limit: int = 8) -> list[dict[str, Any]]:
     except (ScrapeBlocked, httpx.HTTPError, OSError, ValueError):
         return []
     return parse_images(html, final_url, limit=limit)
+
+
+# ---------- 网页正文提取 ----------
+
+
+def _clean_line(text: str) -> str:
+    return re.sub(r"[\s\u00a0]+", " ", text or "").strip()
+
+
+def _content_root(soup: BeautifulSoup) -> Tag | BeautifulSoup:
+    """选出最像正文的容器：优先 article/main，其次是段落文本最多的区块。"""
+    preferred: list[Tag] = []
+    for tag in soup.find_all(["article", "main"]):
+        if isinstance(tag, Tag):
+            preferred.append(tag)
+    role_main = soup.find(attrs={"role": "main"})
+    if isinstance(role_main, Tag):
+        preferred.append(role_main)
+
+    def p_text(tag: Tag) -> str:
+        return "".join(p.get_text("", strip=True) for p in tag.find_all("p"))
+
+    best_pref: Tag | None = None
+    best_pref_len = 0
+    for tag in preferred:
+        length = len(p_text(tag))
+        if length > best_pref_len:
+            best_pref, best_pref_len = tag, length
+    if best_pref is not None and best_pref_len >= 150:
+        return best_pref
+
+    # 没有语义标签时，取包含段落文本最多的 div/section；同分取更内层的小容器
+    best: Tag | None = None
+    best_score: tuple[int, int] = (0, 0)
+    for tag in soup.find_all(["div", "section"]):
+        if not isinstance(tag, Tag):
+            continue
+        length = len(p_text(tag))
+        if length == 0:
+            continue
+        depth = len(list(tag.parents))
+        score = (length, depth)
+        if score > best_score:
+            best, best_score = tag, score
+    if best is not None:
+        return best
+    return soup.body or soup
+
+
+def parse_page(html: str, final_url: str, *, image_limit: int = 4) -> dict[str, Any]:
+    """从 HTML 提取页面标题、正文纯文本与候选配图。"""
+    soup = BeautifulSoup(html, "lxml")
+    title_tag = soup.find("title")
+    raw_title = _meta_value(soup, "og:title") or (
+        title_tag.get_text(" ", strip=True) if title_tag else ""
+    )
+    title = decode_entities(raw_title).strip()
+    site_name = decode_entities(_meta_value(soup, "og:site_name") or host_of(final_url))
+    images = parse_images(html, final_url, limit=image_limit)
+
+    for tag in soup(NOISE_TAGS):
+        tag.decompose()
+    root = _content_root(soup)
+
+    lines: list[str] = []
+    seen: set[str] = set()
+    for block in root.find_all(TEXT_BLOCK_TAGS):
+        if not isinstance(block, Tag):
+            continue
+        # 嵌套块（如 blockquote > p、li > p）只保留外层，避免重复
+        parent_block = any(
+            isinstance(p, Tag) and p.name in TEXT_BLOCK_TAGS for p in block.parents if p is not root
+        )
+        if parent_block:
+            continue
+        text = _clean_line(block.get_text(" ", strip=True))
+        if len(text) < 2 or text in seen:
+            continue
+        seen.add(text)
+        lines.append(text)
+
+    if not lines:
+        fallback = root.get_text("\n", strip=True)
+        lines = [line for line in (_clean_line(x) for x in fallback.splitlines()) if len(line) >= 2]
+
+    full_text = "\n\n".join(lines)
+    text_length = len(full_text)
+    truncated = text_length > MAX_PAGE_TEXT
+    if truncated:
+        full_text = full_text[:MAX_PAGE_TEXT].rstrip()
+    return {
+        "url": final_url,
+        "title": title,
+        "siteName": site_name,
+        "text": full_text,
+        "textLength": text_length,
+        "truncated": truncated,
+        "images": images,
+    }
+
+
+async def fetch_page(url: str, *, image_limit: int = 4) -> dict[str, Any]:
+    """抓取一个网页并解析正文与配图。失败返回 {ok: False, reason}，不抛异常。"""
+    try:
+        html, final_url = await _fetch_html(url)
+    except ScrapeBlocked as e:
+        return {"ok": False, "reason": str(e)}
+    except httpx.TimeoutException:
+        return {"ok": False, "reason": "抓取超时"}
+    except (httpx.HTTPError, OSError, ValueError) as e:
+        return {"ok": False, "reason": str(e) or type(e).__name__}
+    page = parse_page(html, final_url, image_limit=image_limit)
+    return {"ok": True, **page}
 
 
 # ---------- 图片探测与文件头解析 ----------
@@ -354,10 +496,9 @@ def image_size(buf: bytes) -> dict[str, int] | None:
     return None
 
 
-async def probe_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]:
-    """校验图片可访问且够大，顺带拿到真实体积。"""
+async def _download_image(image_url: str, *, min_width: int) -> dict[str, Any]:
     try:
-        status, headers, buf, _final = await _bounded_get(
+        status, headers, buf, final_url = await _bounded_get(
             image_url,
             headers={"Referer": origin_of(image_url)},
             timeout=20.0,
@@ -382,4 +523,33 @@ async def probe_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]
     dim = image_size(buf)
     if dim and dim["width"] < min_width:
         return {"ok": False, "reason": f"宽度仅 {dim['width']}px，低于 {min_width}px"}
-    return {"ok": True, "bytes": len(buf), "contentType": ctype, **(dim or {})}
+    return {
+        "ok": True,
+        "bytes": len(buf),
+        "contentType": ctype,
+        "data": buf,
+        "finalUrl": final_url,
+        **(dim or {}),
+    }
+
+
+async def probe_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]:
+    """校验图片可访问且够大，顺带拿到真实体积。"""
+    res = await _download_image(image_url, min_width=min_width)
+    if not res.get("ok"):
+        return res
+    dim = {key: res[key] for key in ("width", "height") if key in res}
+    return {
+        "ok": True,
+        "bytes": res["bytes"],
+        "contentType": res["contentType"],
+        **dim,
+    }
+
+
+async def fetch_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]:
+    """校验并下载图片，成功时返回原始字节供落盘保存。"""
+    res = await _download_image(image_url, min_width=min_width)
+    if res.get("ok"):
+        res["imageUrl"] = image_url
+    return res

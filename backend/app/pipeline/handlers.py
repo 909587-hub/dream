@@ -16,7 +16,7 @@ from app.pipeline import illustrate as illustrate_pipeline
 from app.pipeline import layout as layout_pipeline
 from app.pipeline import outline as outline_pipeline
 from app.pipeline import research as research_pipeline
-from app.pipeline.author import author_context
+from app.pipeline.author import author_context, with_author_override
 from app.pipeline.common import report
 from app.pipeline.content import build_author_context
 from app.services.artifacts import current_fields, save_artifact
@@ -36,7 +36,7 @@ async def handle_research(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
         project, _arts = await _load(session, ctx.project_id)
         topic, notes = project.topic, project.notes
-        requirements = project.requirements or {}
+        requirements = with_author_override(project.requirements, ctx.params)
         notes = "\n".join(filter(None, [notes, requirements.get("extra")])) + author_context(
             requirements
         )
@@ -66,6 +66,7 @@ async def handle_outline(ctx: JobContext) -> dict[str, Any]:
         requirements = dict(project.requirements or {})
         if project.notes:
             requirements["notes"] = project.notes
+        requirements = with_author_override(requirements, ctx.params)
         research = arts.get("research")
     await report(ctx.emit, {"stage": "outline", "message": "正在生成大纲…"})
     return await outline_pipeline.run_outline(topic, research, requirements)
@@ -74,7 +75,7 @@ async def handle_outline(ctx: JobContext) -> dict[str, Any]:
 async def handle_content(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
         project, arts = await _load(session, ctx.project_id)
-        requirements = project.requirements or {}
+        requirements = with_author_override(project.requirements, ctx.params)
         context = build_author_context(project.topic, project.notes, requirements)
     outline = arts.get("outline")
     if not outline:

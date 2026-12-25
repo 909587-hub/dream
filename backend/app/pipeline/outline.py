@@ -10,20 +10,23 @@ from typing import Any
 
 from app.pipeline.author import author_context
 from app.pipeline.common import js_num_out, js_number, js_number_or, js_round
+from app.pipeline.materials import format_materials
+from app.pipeline.research import format_brief
 from app.providers.llm import complete_json
 
-SYSTEM = """你是公众号主编，先根据原始选题、备注、读者和作者角色确定文章体裁和主线。写给公众号读者的文章要围绕事情本身、来龙去脉、背后原因和读者收获展开，不是资料汇编、新闻通稿或调研报告。资料包只是可取舍的素材，不是文章目录。除非明确要求科普，不按“定义、原理、应用、展望”铺陈。
-事件解读写清发生了什么、为什么发生、影响和各方反应；观点评论围绕一个可讨论的判断展开，也考虑反例。不要为了制造冲突预设事实。
+SYSTEM = """你是公众号主编，先根据原始选题、备注、读者和作者角色确定文章体裁和主线。写给公众号读者的文章要围绕事情本身、来龙去脉、背后原因和读者收获展开，不是资料汇编、新闻通稿或调研报告。素材只是可取舍的原始资料，不是文章目录。除非明确要求科普，不按“定义、原理、应用、展望”铺陈。
+事件解读写清发生了什么、为什么发生、影响和各方反应；观点评论围绕一个可讨论的判断展开，也考虑反例。不要为了制造冲突预设事实。文风只按作者设定（若有），不要另设语言风格字段。
 只返回 JSON：
 {
   "title": "文章标题（有信息量、有点击欲，但不夸张、不做标题党）",
+  "titleCandidates": ["标题候选1", "标题候选2", "标题候选3"],
   "subtitle": "副标题/导语一句话",
+  "endingQuestion": "结尾留给读者的一个具体问题，没有合适的问题可留空",
   "angle": "用一两句概括贯穿全文的主线与判断（读者读完能记住什么），不写资料核查计划",
   "audience": "目标读者",
-  "tone": "语言风格",
   "sections": [
     {
-      "heading": "章节标题（简洁、好读，可带一点观点或悬念）",
+      "heading": "章节标题（简洁、好读，优先判断句、数字句或具体名词短语，可带一点观点或悬念）",
       "summary": "本节写作目的、核心判断、承接关系，不要列资料摘要",
       "points": ["关键事实、细节或场景", "它意味着什么、为什么重要"],
       "sourceIndexes": [0, 2],
@@ -34,44 +37,12 @@ SYSTEM = """你是公众号主编，先根据原始选题、备注、读者和�
 }
 要求：
 1. 根据选题、素材和目标篇幅决定章节数，不套固定模板，不按“背景-现状-问题-建议”之类公文结构铺陈。每节推进一个新的信息或观点，合并相近内容；简单选题可以只有一节，复杂选题充分展开。前言单独写，不列入 sections，不为凑数添加背景或总结章节。
-2. sourceIndexes 只标记对写这节有帮助的素材编号，通常0至2条，允许留空；它供配图和溯源参考，不是写作任务，不要为了引用而安排章节。资料缺口只供编辑内部排除不可靠内容，不要写进章节，也不要当成文章主线。热点只做引子，重点写事情本身及其影响，不逐条考证。
+2. sourceIndexes 标记这一节重点参考的素材编号，可多可少、允许留空；正文整篇一次写成，会拿到全部可用资料，这里的编号只用于配图取材、溯源和分配素材篇幅，不是写作范围，也不要为了引用而安排章节。资料缺口只供编辑内部排除不可靠内容，不要写进章节，也不要当成文章主线。热点只做引子，重点写事情本身及其影响，不逐条考证。
 3. imageHint 要具体到可检索的画面主体（如"黄仁勋在 GTC 发布会舞台上手持新芯片"），不要写"相关配图"这类空话。
-4. wordBudget 按内容重要性分配，为前言预留少量篇幅，全文接近用户要求的总字数。"""
-
-DEFAULT_STYLE = "专业、克制、有信息密度"
-
-
-def _digest_block(research: dict[str, Any] | None) -> str:
-    research = research or {}
-    d = research.get("digest") or {}
-    parts: list[str] = []
-
-    if d.get("summary"):
-        parts.append(f"资料概述：{d['summary']}")
-    facts = d.get("facts") or []
-    if facts:
-        rows = []
-        for f in facts:
-            idx = f.get("sourceIndex")
-            idx_text = "?" if idx is None else str(idx)
-            rows.append(f"  - {f.get('kind', '')}{f.get('point')}（来源 [{idx_text}]）")
-        parts.append("关键事实：\n" + "\n".join(rows))
-    quotes = d.get("quotes") or []
-    if quotes:
-        rows = [f"  - {q.get('speaker') or '佚名'}：「{q.get('text')}」" for q in quotes]
-        parts.append("可用引述：\n" + "\n".join(rows))
-    return "\n\n".join(parts)
-
-
-def _material_block(research: dict[str, Any] | None) -> str:
-    research = research or {}
-    parts = [part for part in (_digest_block(research),) if part]
-    sources = research.get("sources") or []
-    if sources:
-        rows = [f"  [{i}] {s.get('title')} — {s.get('site')}" for i, s in enumerate(sources)]
-        parts.append("资料清单：\n" + "\n".join(rows))
-
-    return "\n\n".join(parts)
+4. wordBudget 按内容重要性分配，为前言预留少量篇幅，全文接近用户要求的总字数。
+5. 标题候选给 3–5 个，和主标题拉开差异：优先用具体数字、反差或冲突、悬念、判断句，信息量优先，不夸张、不做标题党；每个候选 15–28 字。
+6. 小标题优先用判断句、数字句或具体名词短语；问句式小标题最多连续 1 个，不要每节都用问句。
+7. endingQuestion 是一个与读者处境相关、能引发评论的具体问题（40 字以内），不要泛泛的“你怎么看”；没有合适的问题可留空。"""
 
 
 def build_outline_prompt(
@@ -81,35 +52,25 @@ def build_outline_prompt(
 ) -> str:
     requirements = requirements or {}
     words = js_number_or(requirements.get("words"), 2000)
-    style = requirements.get("style") or DEFAULT_STYLE
+    research = research or {}
 
-    brief = (research or {}).get("brief")
-    if brief:
-        source_rows = "\n".join(
-            f"[{index}] {source.get('title')} — {str(source.get('snippet') or '')[:160]}"
-            for index, source in enumerate((research or {}).get("sources") or [])
-            if not source.get("placeholder")
-        )
-        digest_block = _digest_block(research)
-        if source_rows:
-            digest_block = f"{digest_block}\n\n资料清单：\n{source_rows}".strip()
-        material_block = digest_block
-    else:
-        material_block = _material_block(research)
+    brief = research.get("brief")
+    materials = format_materials(research.get("sources"))
     prompt = (
         f"选题：{topic}\n"
-        f"目标字数：约 {js_num_out(words)} 字\n"
-        f"语言风格：{style}"
+        f"目标字数：约 {js_num_out(words)} 字"
         f"{f'\n选题备注：{requirements.get("notes")}' if requirements.get('notes') else ''}"
         f"{f'\n额外要求：{requirements.get("extra")}' if requirements.get('extra') else ''}"
         f"\n\n"
-        f"{material_block or '（暂无资料，请基于选题本身给出合理大纲）'}"
+        f"{materials or '（暂无资料，请基于选题本身给出合理大纲）'}"
     )
 
     prompt += author_context(requirements)
     if brief:
         prompt = (
-            f"创作方向：{brief}\n先按核心问题规划文章结构，再从下方材料取舍素材。\n{prompt}"
+            f"创作方向：\n{format_brief(brief)}\n"
+            "先按核心问题规划文章结构，再从下方材料取舍素材。\n"
+            f"{prompt}"
             f"\n全文要回答：{brief.get('question') or brief.get('theme')}。"
             "标题要体现主题和公众号文章气质。若热点只是引子，在前言用一两句带过，不要为梗的出处、人物原话或报道口径单独设节。"
             "每个小标题都应推进主线。材料不足时缩小论断；不要把文章写成资料考证或来源核查。"
@@ -124,7 +85,6 @@ async def run_outline(
 ) -> dict[str, Any]:
     requirements = requirements or {}
     words = js_number_or(requirements.get("words"), 2000)
-    style = requirements.get("style") or DEFAULT_STYLE
     prompt = build_outline_prompt(topic, research, requirements)
     data, _comp = await complete_json("outline", system=SYSTEM, prompt=prompt)
     if not isinstance(data, dict):
@@ -154,15 +114,32 @@ async def run_outline(
             }
         )
 
+    title = data.get("title") or topic
     return {
-        "title": data.get("title") or topic,
+        "title": title,
+        "titleCandidates": _clean_candidates(data.get("titleCandidates"), title),
         "subtitle": data.get("subtitle") or "",
+        "endingQuestion": str(data.get("endingQuestion") or "").strip(),
         "angle": data.get("angle") or "",
         "audience": data.get("audience") or "",
-        "tone": data.get("tone") or style,
         "targetWords": js_num_out(words),
         "sections": sections,
     }
+
+
+def _clean_candidates(value: Any, fallback_title: str) -> list[str]:
+    """标题候选：去空、去重、最多 5 个；模型没给时退回主标题。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in value if isinstance(value, list) else []:
+        s = str(raw or "").strip()
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+        if len(out) >= 5:
+            break
+    return out or ([fallback_title] if fallback_title else [])
 
 
 def _str(v: Any) -> str:
@@ -230,10 +207,11 @@ async def normalize_outline(outline: Any) -> dict[str, Any]:  # noqa: RUF029 —
 
     return {
         "title": _str(outline.get("title") or "").strip() or "未命名文章",
+        "titleCandidates": _clean_candidates(outline.get("titleCandidates"), ""),
         "subtitle": _str(outline.get("subtitle") or "").strip(),
+        "endingQuestion": _str(outline.get("endingQuestion") or "").strip(),
         "angle": _str(outline.get("angle") or "").strip(),
         "audience": _str(outline.get("audience") or "").strip(),
-        "tone": _str(outline.get("tone") or "").strip(),
         "targetWords": js_num_out(target),
         "sections": sections,
     }

@@ -314,7 +314,6 @@
       "subtitle": "副标题",
       "angle": "",
       "audience": "",
-      "tone": "",
       "targetWords": 700,
       "sections": [
         {
@@ -347,7 +346,9 @@
           "imageHint": "",
           "wordBudget": 400
         }
-      ]
+      ],
+      "titleCandidates": [],
+      "endingQuestion": ""
     }
   },
   "count_words": [

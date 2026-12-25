@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import NotFoundError
 from app.models import Artifact, Asset, Job, JobEvent, Project, iso, utcnow
-from app.schemas import DEFAULT_STYLE, ProjectUpdate
+from app.schemas import ProjectUpdate
 from app.services.artifacts import STEP_FIELDS, STEPS, current_artifacts
 
 _B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -67,7 +67,6 @@ def normalize_requirements(req: dict[str, Any] | None) -> dict[str, Any]:
     topic_meta = _normalize_topic_meta(req.get("topicMeta"))
     return {
         "words": words,
-        "style": str(req.get("style") or DEFAULT_STYLE),
         "extra": str(req.get("extra") or ""),
         **({"author": req["author"]} if req.get("author") else {}),
         **({"brief": req["brief"]} if (req.get("brief") or {}).get("theme", "").strip() else {}),
