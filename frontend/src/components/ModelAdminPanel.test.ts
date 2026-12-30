@@ -124,6 +124,7 @@ async function setup() {
     search: [],
     themes: [],
     coverStyles: [],
+  coverFonts: [],
     imagePolicy: {
       preferOriginal: true,
       fallbackToGenerated: true,

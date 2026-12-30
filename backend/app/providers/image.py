@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import html as html_lib
 import re
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,8 @@ UA = (
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 )
 MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024
+# 上游返回 5xx/429 或 HTML 错误页（网关/Cloudflare 超时）时自动重试
+RETRY_DELAYS = (1.5, 4.0)
 
 
 class ImageError(Exception):
@@ -31,6 +35,17 @@ def asset_dir() -> Path:
     return d
 
 
+def _response_snippet(text: str, limit: int = 160) -> str:
+    """从错误响应里提取可读信息：HTML 错误页优先取 <title>，避免把整段 HTML 抛给用户。"""
+    title = re.search(r"<title[^>]*>(.*?)</title>", text or "", flags=re.IGNORECASE | re.DOTALL)
+    if title:
+        plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", title.group(1))).split())
+        if plain:
+            return plain[:limit]
+    plain = " ".join(re.sub(r"<[^>]+>", " ", text or "").split())
+    return (plain or (text or "").strip())[:limit]
+
+
 async def generate_image(
     *, prompt: str, size: str | None = None, ref_images: list[str] | None = None
 ) -> dict[str, Any]:
@@ -41,7 +56,7 @@ async def generate_image(
     body: dict[str, Any] = {
         "model": r.model,
         "prompt": prompt,
-        "size": size or r.size or "2048x1152",
+        "size": size or r.size or "1800x1000",
         "response_format": "url",
     }
     if r.watermark is False:
@@ -50,23 +65,46 @@ async def generate_image(
     if refs:
         body["image"] = refs[0] if len(refs) == 1 else refs
 
-    try:
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            res = await client.post(
-                f"{r.base_url}/images/generations",
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {r.api_key}",
-                },
-                json=body,
-            )
-    except httpx.HTTPError as e:
-        raise ImageError(f"图片接口请求失败：{e}") from e
+    attempts = len(RETRY_DELAYS) + 1
+    res: httpx.Response | None = None
+    data: Any = None
+    async with httpx.AsyncClient(timeout=300.0) as client:
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            try:
+                res = await client.post(
+                    f"{r.base_url}/images/generations",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {r.api_key}",
+                    },
+                    json=body,
+                )
+            except httpx.HTTPError as e:
+                if last:
+                    raise ImageError(f"图片接口请求失败：{e}") from e
+                await asyncio.sleep(RETRY_DELAYS[attempt])
+                continue
 
-    try:
-        data = res.json()
-    except ValueError as e:
-        raise ImageError(f"图片接口返回非 JSON：{res.text[:200]}") from e
+            try:
+                data = res.json()
+            except ValueError:
+                # 非 JSON 通常是上游网关/Cloudflare 的 HTML 错误页，值得重试
+                if last:
+                    raise ImageError(
+                        f"图片接口返回非 JSON（HTTP {res.status_code}）："
+                        f"{_response_snippet(res.text)}"
+                    ) from None
+                await asyncio.sleep(RETRY_DELAYS[attempt])
+                continue
+
+            if res.status_code >= 500 or res.status_code == 429:
+                if not last:
+                    await asyncio.sleep(RETRY_DELAYS[attempt])
+                    continue
+            break
+
+    assert res is not None
     if not isinstance(data, dict):
         raise ImageError("图片接口返回格式异常")
 
@@ -75,7 +113,7 @@ async def generate_image(
         msg = err.get("message") if isinstance(err, dict) else str(err)
         raise ImageError(str(msg or "图片生成失败"))
     if res.status_code >= 400:
-        raise ImageError(f"图片接口 HTTP {res.status_code}")
+        raise ImageError(f"图片接口 HTTP {res.status_code}：{_response_snippet(res.text)}")
 
     items = data.get("data") or []
     first = items[0] if items and isinstance(items[0], dict) else None

@@ -16,10 +16,10 @@ const health = useHealthStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
 
-const styles = computed(() =>
-  health.data?.coverStyles?.length
-    ? health.data.coverStyles
-    : [{ key: 'editorial', label: '杂志插画' }],
+const fonts = computed(() =>
+  health.data?.coverFonts?.length
+    ? health.data.coverFonts
+    : [{ key: 'auto', label: '自动匹配风格' }],
 )
 
 const matCount = computed(
@@ -30,9 +30,9 @@ const matCount = computed(
     }).length,
 )
 
-const style = ref(props.project.cover?.style || 'editorial')
+const font = ref(props.project.cover?.font || 'auto')
 const count = ref(readPreferences().count)
-const size = ref('2048x1152')
+const size = ref('1880x800')
 const extra = ref('')
 const useMaterials = ref(matCount.value > 0)
 
@@ -43,7 +43,7 @@ watch(matCount, (n) => {
 watch(
   () => props.project.id,
   () => {
-    style.value = props.project.cover?.style || 'editorial'
+    font.value = props.project.cover?.font || 'auto'
     extra.value = ''
   },
 )
@@ -57,21 +57,27 @@ const briefRows = computed(() => {
   if (!b) return []
   return (
     [
+      ['事件', b.event],
+      ['公司/机构', b.company],
+      ['人物', b.people],
+      ['工具/产品', b.tool],
       ['创意', b.concept],
       ['主体', b.subject],
       ['构图', b.scene],
       ['色调', b.palette],
       ['氛围', b.mood],
+      ['正文依据', b.evidence],
+      ['关键信息', b.keyInfo],
     ] as const
   ).filter(([, v]) => Boolean(v))
 })
 
 watch(
-  [() => props.project.id, style, count, size, extra, useMaterials],
+  [() => props.project.id, font, count, size, extra, useMaterials],
   () => {
     skillStore.setDraft(props.project.id, 'cover', {
       options: {
-        style: style.value,
+        font: font.value,
         count: Number(count.value),
         size: size.value,
         extra: extra.value,
@@ -86,7 +92,7 @@ async function generate(): Promise<void> {
   if (job.busyFor(props.project.id)) return
   await runStep('cover', {
     options: {
-      style: style.value,
+      font: font.value,
       count: Number(count.value),
       size: size.value,
       extra: extra.value,
@@ -110,14 +116,14 @@ async function choose(variantId: string): Promise<void> {
   <aside class="card step-actions" aria-label="封面操作栏">
     <h3>封面生成</h3>
     <p class="desc">
-      先让文本模型读完正文、提炼画面创意，再把创意连同文中的真实配图素材一起交给图片模型出图 ——
-      封面主体和配色会真正贴合内容，而不是只看标题臆想。
+      先让文本模型读完正文，提取文中的公司、人物、工具和具体事件，并按文章体裁自动匹配封面风格（热点新闻、深度解读、科技发布、观点评论各对应不同视觉风格）；
+      再把创意连同文中的真实配图素材一起交给图片模型出图，出图后由视觉模型审核封面是否吸引眼球、是否与内容匹配，再决定是否需要叠加关键信息文字和装饰。
     </p>
     <div class="row">
-      <div class="grow">
-        <label>风格</label>
-        <select v-model="style" data-testid="cover-style">
-          <option v-for="s in styles" :key="s.key" :value="s.key">{{ s.label }}</option>
+      <div>
+        <label>叠加字体（均为开源可商用）</label>
+        <select v-model="font" data-testid="cover-font">
+          <option v-for="f in fonts" :key="f.key" :value="f.key">{{ f.label }}</option>
         </select>
       </div>
       <div>
@@ -129,6 +135,8 @@ async function choose(variantId: string): Promise<void> {
       <div>
         <label>尺寸</label>
         <select v-model="size" data-testid="cover-size">
+          <option value="1880x800">2.35:1 公众号封面（1880×800）</option>
+          <option value="1080x1080">1:1 转发卡片（1080×1080）</option>
           <option value="2048x1152">16:9</option>
           <option value="1536x1152">4:3</option>
           <option value="1440x1920">3:4 竖版</option>

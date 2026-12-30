@@ -458,6 +458,11 @@ function useTopic(topic: SuggestedTopic): void {
                 <span :class="{ muted: !t.scores.styleBonus }">
                   风格加成 +{{ t.scores.styleBonus }}
                 </span>
+                <span
+                  v-if="t.scores.sourceBonus"
+                  class="rec-priority-bonus"
+                  data-testid="topic-priority-bonus"
+                >基础信源 +{{ t.scores.sourceBonus }}</span>
               </div>
 
               <div
@@ -480,6 +485,9 @@ function useTopic(topic: SuggestedTopic): void {
               <div v-if="sourcesOf(t).length" class="rec-srcs">
                 <div v-for="s in sourcesOf(t)" :key="s.index ?? s.url" class="rec-src">
                   <span class="cat">{{ s.category || '来源' }}</span>
+                  <span v-if="s.prioritySource" class="cat priority" data-testid="source-priority">
+                    {{ s.prioritySource }}
+                  </span>
                   <a :href="s.url" target="_blank" rel="noreferrer">{{ s.title || s.url }}</a>
                   <span class="meta">{{ s.site }}{{ s.date ? ` · ${s.date}` : '' }}</span>
                 </div>

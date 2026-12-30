@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.pipeline.priority_sources import matched_priority_sources, priority_bonus
 from app.services.topic_profile import TopicProfile
 
 DEFAULT_SIMILARITY = 0.45
@@ -148,8 +149,11 @@ def apply_backend_scoring(
     profile: TopicProfile,
     clusters: list[dict[str, Any]],
     history: list[dict[str, Any]] | None = None,
+    *,
+    sources: list[dict[str, Any]] | None = None,
+    priority_sources: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """按后端规则重算分数：热榜聚类热度覆盖模型热度，再叠加风格加成与历史降权。"""
+    """按后端规则重算分数：热榜聚类热度覆盖模型热度，再叠加风格加成、基础信源加成与历史降权。"""
     out: list[dict[str, Any]] = []
     for topic in topics:
         heat_override: float | None = None
@@ -162,6 +166,16 @@ def apply_backend_scoring(
         if heats:
             heat_override = max(heats)
         scores = compute_scores(topic, profile, heat_override=heat_override)
+        matches = (
+            matched_priority_sources(topic, sources, priority_sources)
+            if sources is not None
+            else []
+        )
+        source_bonus = priority_bonus(matches)
+        if sources is not None:
+            scores["sourceBonus"] = source_bonus
+            if source_bonus:
+                scores["total"] = min(10.0, round(scores["total"] + source_bonus, 1))
         penalty, note = history_penalty(topic, history)
         if penalty:
             scores["total"] = max(0.0, round(scores["total"] - penalty, 1))
@@ -175,6 +189,7 @@ def apply_backend_scoring(
                 "relevance": str(reasons.get("relevance") or ""),
                 "angleValue": str(reasons.get("angleValue") or ""),
             },
+            "prioritySources": [m["name"] for m in matches],
             "historyNote": note,
         }
         out.append(topic)

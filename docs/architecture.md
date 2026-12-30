@@ -100,8 +100,8 @@ dream/
   - `PUT /api/projects/{id}/outline`（保存前端编辑的大纲）
   - `PUT /api/projects/{id}/illustrate/{section_id}/choose`
   - `PUT /api/projects/{id}/cover/choose`
-  - `POST /api/projects/{id}/brief/preview`（选题步骤“分析创作方向”，调 `outline` 角色拆敏感题目，不改动原稿）、`PUT /api/projects/{id}/brief`（保存确认后的创作方向，供资料步骤使用，需先有 research 产物）
-- 选题（第 0 步）：确认创作方向后写入 `projects.requirements`（`topic` / `notes` / `requirements.brief`）；未确认之前前续步骤在前端锁定，且只有确认过的方向会传给资料步骤
+  - `POST /api/projects/{id}/brief/preview`（选题步骤“分析搜集方向”，调 `outline` 角色提炼搜集主题、核心问题与避开方向，不改动原稿）、`PUT /api/projects/{id}/brief`（保存确认后的搜集方向，只供资料步骤使用，需先有 research 产物）
+- 选题（第 0 步）：确认搜集方向后写入 `projects.requirements`（`topic` / `notes` / `requirements.brief`）；未确认之前前续步骤在前端锁定，且只有确认过的搜集方向会传给资料步骤，大纲与正文不读取 brief
 - 选题推荐：`POST /api/topics/suggest`（`{ "industry": "...", "includeHot"?: bool, "limit"?: int }`）→ 并发检索 + 可选热榜（`pipeline/hotlists.py`）→ `outline` 角色归纳选题卡片 → 后端评分/黑名单/去重/历史降权/配比（`pipeline/topic_scoring.py`），返回 `profileApplied` / `hotClusters` / `stats`；与步骤任务共用按 IP 限流
 - 选题偏好：`GET/PUT /api/topics/profile`（`services/topic_profile.py`），保存在 `data/topic_profile.json`，默认配置 `config/hot_sources.json`；新项目的 `requirements.topicMeta`（关键词/类型/框架/评分）用于近 30 天历史去重
 - 模型管理：`GET /api/models`（角色/供应商脱敏视图）、`PUT /api/models/roles/{name}`（切供应商/模型）、`PUT /api/models/providers/{name}`（新增/修改供应商，`apiKey` 写 `.env`）、`DELETE /api/models/providers/{name}`（被角色占用时 400）、`POST /api/models/providers/{name}/test`（拉模型列表测连通性，不生成内容）
@@ -161,7 +161,7 @@ dream/
 | 3 前端 | 七步工作台组件化：选题、资料、大纲编辑、正文、配图换图、排版预览、封面选择、导出 | Playwright 走通主流程 | ✅ 完成 |
 | 4 加固交付 | SSRF、限流、结构化日志、usage 统计、Dockerfile/compose、CI | 单容器启动；CI 全绿 | ✅ 完成 |
 
-> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover / layout / topics 对应的任务 handler；layout 是纯函数，走同步接口，选题步骤走 `brief/preview` 同步接口、不是 job（确认后把创作方向存回 `projects.requirements`）。
+> 阶段 2 说明：`app/pipeline/handlers.py` 在启动时注册 research / outline / content / illustrate / cover / layout / topics 对应的任务 handler；layout 是纯函数，走同步接口，选题步骤走 `brief/preview` 同步接口、不是 job（确认后把搜集方向存回 `projects.requirements`）。
 > 失效规则：重做 research / outline / content / illustrate 会清掉下游产物；排版不清封面；重出封面或换封面时若已排版则按原主题重排；换配图只清排版。
 > 缺上游产物时启动步骤返回 400（"请先生成大纲" / "请先生成正文"）。抓图前做 SSRF 校验（仅 http(s)、DNS 结果须为公网地址、重定向逐跳校验、限制响应体大小）。
 > 黄金基准：`backend/tests/golden/golden.json` 由迁移前的 Node 实现生成（该实现已从仓库删除，见 git 历史 `380a1ab`），排版 / 大纲归一化 / 字数 / 图片尺寸逐字对比。
@@ -171,7 +171,7 @@ dream/
 > 大纲编辑在本地副本上进行（`JSON` 深拷贝，避免 `structuredClone` 无法克隆 Vue 响应式代理），保存后回写项目。
 > E2E：`frontend/playwright.config.ts` 启动 `frontend/e2e/server.sh`（临时 `DATA_DIR`、端口 8011、`backend/tests/e2e_app.py`），后者复用真实的 FastAPI / SQLite / 任务 runner / SSE / 排版 / 导出，只把会调用外部模型与搜索的流水线函数换成确定性假数据；E2E 用冻结的 `backend/tests/fixtures/models.json`（`CONFIG_PATH` 覆盖仓库配置，真实 Key 在启动时被替换成假值）；`e2e/workbench.spec.ts` 覆盖新建校验、选题确认、七步主流程（含改大纲、换图、换主题、选封面、导出 HTML/MD、预览、刷新持久化、删除）、取消运行中任务与失败提示。Vitest 用例只跑 `src/**/*.{test,spec}.ts`，不跑 `e2e/`。
 
-> 选题与 Skill 说明：**选题**是第 0 步，`StepTopic.vue` 先调 `POST /api/projects/{id}/brief/preview`（`outline` 角色给出体裁/主题/切入点/读者/要点/避坑等创作方向），用户确认后写入 `requirements.brief`，没确认之前后续步骤在前端锁定；确认过的方向由 `handle_research` 以 `confirmed=` 传给 `run_research`。每一步都是带版本的 **Skill**（`app/skills/`：`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover`，每个目录有 `MANIFEST` 和 `preview()`，复用 `pipeline/` 里的提示词拼装、不调模型）；任务 runner 在每次提交时把输入、提示词、角色模型与参数快照写入 `skill_runs` 表，界面「查看详情」即读 `skill-runs` 与 `preview` 接口。
+> 选题与 Skill 说明：**选题**是第 0 步，`StepTopic.vue` 先调 `POST /api/projects/{id}/brief/preview`（`outline` 角色给出搜集主题与范围、想弄清的核心问题、搜集避开的方向），用户确认后写入 `requirements.brief`，没确认之前后续步骤在前端锁定；确认过的方向由 `handle_research` 以 `confirmed=` 传给 `run_research`。每一步都是带版本的 **Skill**（`app/skills/`：`topic` / `research` / `outline` / `content` / `illustrate` / `layout` / `cover`，每个目录有 `MANIFEST` 和 `preview()`，复用 `pipeline/` 里的提示词拼装、不调模型）；任务 runner 在每次提交时把输入、提示词、角色模型与参数快照写入 `skill_runs` 表，界面「查看详情」即读 `skill-runs` 与 `preview` 接口。
 > 阶段 4 说明：结构化日志用标准库 `logging` + JSON formatter，每条带 `requestId`（请求中间件读 `X-Request-ID` 或生成，并回写响应头）；任务 runner 记录开始/结束/失败日志（jobId、projectId、step、durationMs）。
 > 用量统计：provider 层（`providers/llm.py` 的三种协议与 `providers/image.py`）在每次成功调用后通过 `app/services/usage.py` 的上下文收集器上报 role / provider / model / input_tokens / output_tokens，worker 在任务收尾（成功、失败、取消、重试前）统一写入 `usage` 表；`GET /api/projects/{id}/usage` 返回按角色汇总。
 > 限流：`app/services/rate_limit.py` 的进程内滑动窗口限流，挂在步骤任务创建接口上（`RATE_LIMIT_PER_MINUTE`，默认 60，0 关闭），超限 429 `rate_limited`。

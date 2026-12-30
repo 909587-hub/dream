@@ -16,6 +16,7 @@ from app.pipeline import illustrate as illustrate_pipeline
 from app.pipeline import layout as layout_pipeline
 from app.pipeline import outline as outline_pipeline
 from app.pipeline import research as research_pipeline
+from app.pipeline.article_types import normalize_article_type
 from app.pipeline.author import author_context, with_author_override
 from app.pipeline.common import report
 from app.pipeline.content import build_author_context
@@ -34,11 +35,27 @@ async def _load(session: AsyncSession, project_id: str) -> tuple[Project, dict[s
 
 async def handle_research(ctx: JobContext) -> dict[str, Any]:
     async with ctx.session_factory() as session:
-        project, _arts = await _load(session, ctx.project_id)
+        project, arts = await _load(session, ctx.project_id)
         topic, notes = project.topic, project.notes
         requirements = with_author_override(project.requirements, ctx.params)
         notes = "\n".join(filter(None, [notes, requirements.get("extra")])) + author_context(
             requirements
+        )
+        existing = arts.get("research")
+    mode = ctx.params.get("mode")
+    if mode == "gaps":
+        raw_gaps = ctx.params.get("gaps")
+        gaps = (
+            [str(g) for g in raw_gaps if str(g).strip()]
+            if isinstance(raw_gaps, list)
+            else None
+        )
+        return await research_pipeline.supplement_gaps(
+            topic, notes, existing, gaps, on_progress=ctx.emit
+        )
+    if mode == "manual":
+        return await research_pipeline.add_manual_source(
+            topic, notes, existing, ctx.params.get("manual"), on_progress=ctx.emit
         )
     brief = ctx.params.get("brief")
     if brief is not None:
@@ -67,6 +84,8 @@ async def handle_outline(ctx: JobContext) -> dict[str, Any]:
         if project.notes:
             requirements["notes"] = project.notes
         requirements = with_author_override(requirements, ctx.params)
+        if ctx.params.get("articleType"):
+            requirements["articleType"] = normalize_article_type(ctx.params.get("articleType"))
         research = arts.get("research")
     await report(ctx.emit, {"stage": "outline", "message": "正在生成大纲…"})
     return await outline_pipeline.run_outline(topic, research, requirements)
@@ -112,12 +131,14 @@ async def handle_cover(ctx: JobContext) -> dict[str, Any]:
     raw_options = ctx.params.get("options")
     options = raw_options if isinstance(raw_options, dict) else dict(ctx.params)
 
+    outline = arts.get("outline") if isinstance(arts.get("outline"), dict) else {}
     cover = await cover_pipeline.run_cover(
         article,
         arts.get("illustrations"),
         options,
         on_progress=ctx.emit,
         research=arts.get("research"),
+        article_type=str(outline.get("articleType") or ""),
     )
 
     # 封面定了，若已排版则按新封面重排一次（保留原主题），让预览带上封面

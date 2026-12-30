@@ -5,12 +5,12 @@ import { expect, type Page, test } from '@playwright/test'
 test.describe.configure({ mode: 'serial' })
 
 /**
- * 第 0 步「选题」：新建项目后先落在这里，必须确认创作方向才会解锁资料搜集。
- * 「分析创作方向」在 e2e 后端是确定性假数据（fake_preview_brief）。
+ * 第 0 步「选题」：新建项目后先落在这里，必须确认搜集方向才会解锁资料搜集。
+ * 「分析搜集方向」在 e2e 后端是确定性假数据（fake_preview_brief）。
  */
 async function confirmTopic(page: Page): Promise<void> {
   await expect(page.getByTestId('step-tab-topic')).toHaveClass(/on/)
-  await page.getByRole('button', { name: '分析创作方向' }).click()
+  await page.getByRole('button', { name: '分析搜集方向' }).click()
   await expect(page.getByTestId('confirm-topic')).toBeEnabled()
   await page.getByTestId('confirm-topic').click()
   await expect(page.getByTestId('run-research')).toBeVisible()

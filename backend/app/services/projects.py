@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import NotFoundError
+from app.pipeline.article_types import AUTO, normalize_article_type
 from app.models import Artifact, Asset, Job, JobEvent, Project, iso, utcnow
 from app.schemas import ProjectUpdate
 from app.services.artifacts import STEP_FIELDS, STEPS, current_artifacts
@@ -65,9 +66,11 @@ def normalize_requirements(req: dict[str, Any] | None) -> dict[str, Any]:
     except (TypeError, ValueError):
         words = 2000
     topic_meta = _normalize_topic_meta(req.get("topicMeta"))
+    article_type = normalize_article_type(req.get("articleType"))
     return {
         "words": words,
         "extra": str(req.get("extra") or ""),
+        **({"articleType": article_type} if article_type != AUTO else {}),
         **({"author": req["author"]} if req.get("author") else {}),
         **({"brief": req["brief"]} if (req.get("brief") or {}).get("theme", "").strip() else {}),
         **({"topicMeta": topic_meta} if topic_meta is not None else {}),

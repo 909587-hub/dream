@@ -939,6 +939,40 @@ label.check:has(input:disabled) {
   color: var(--sub);
   font-size: 10.5px;
 }
+.gallery-sheet {
+  width: min(980px, 100%);
+  max-height: 92vh;
+  overflow: auto;
+}
+.gallery-hd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.gallery-hd h3 {
+  margin: 0;
+  flex: none;
+}
+.gallery-hd input {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+}
+.gallery-img {
+  cursor: pointer;
+}
+.gallery-img img {
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.gallery-img:hover img {
+  border-color: color-mix(in srgb, var(--ac) 45%, transparent);
+}
+.gallery-img.on img {
+  border-color: var(--ac);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac) 16%, transparent);
+}
 
 .facts {
   margin: 0;
@@ -1137,6 +1171,44 @@ label.check:has(input:disabled) {
 }
 .image-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .image-search input { min-width: 0; flex: 1 1 190px; margin: 0; }
+.ill-sum {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--sub);
+  margin: 0 0 8px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+.ill-sum::after {
+  content: ' ▾';
+  font-size: 10px;
+  opacity: 0.7;
+}
+.ill-sum[aria-expanded='true']::after {
+  content: ' ▴';
+}
+.ill-sum:hover {
+  color: var(--fg);
+}
+.ill-full {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.7;
+  max-height: 360px;
+  overflow: auto;
+}
+.ill-full :first-child { margin-top: 0; }
+.ill-full :last-child { margin-bottom: 0; }
 .ill-q {
   font-size: 11.5px;
   color: var(--sub);
@@ -1603,7 +1675,11 @@ label.check:has(input:disabled) {
 .pitem .t { display: block; }
 .step { font-family: inherit; }
 .panel { margin-inline: auto; }
-.side .side-foot { position: sticky; bottom: -16px; background: var(--panel); padding-bottom: 12px; }
+.side .side-foot { position: sticky; bottom: -16px; background: var(--panel); padding-bottom: 12px; flex: none; }
+.side .side-bar { flex: none; }
+.side .side-new { flex: none; }
+.side-projects { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.side .side-projects .plist { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .side .side-settings { margin: 0; gap: 8px; }
 .side-settings span { font-size: 19px; }
 .step-workspace { max-width: 1460px; display: flex; flex-direction: column; }

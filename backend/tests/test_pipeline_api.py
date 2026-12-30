@@ -159,6 +159,7 @@ def test_put_outline_normalizes_and_invalidates_downstream(
     assert res.status_code == 200
     proj = res.json()["project"]
     assert proj["outline"] == {
+        "articleType": "explainer",
         "title": "新大纲",
         "titleCandidates": [],
         "subtitle": "",
@@ -245,6 +246,70 @@ def test_upload_illustration(client: TestClient, register: Any, tmp_path: Path) 
     assert image["imageUrl"] in layout["html"] and image["imageUrl"] in layout["markdown"]
 
 
+def test_export_html_is_wechat_compatible(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    base = f"/api/projects/{pid}"
+    client.post(
+        f"{base}/layout",
+        json={
+            "options": {
+                "theme": "qinglan",
+                "showContents": True,
+                "showCredits": True,
+                "showSources": True,
+                "showFollow": True,
+            }
+        },
+    ).raise_for_status()
+
+    html = client.get(f"{base}/export.html").text
+
+    assert "<style" not in html
+    assert "class=" not in html
+    assert "var(--" not in html
+    assert "color-mix" not in html
+    assert "display:flex" not in html
+    assert "display:grid" not in html
+    assert "data-number" not in html
+    assert "<h1" not in html and "<h2" not in html
+    # 标题由公众号编辑器单独填写，正文片段不带文章标题（head 的 <title> 保留）
+    assert ">标题</section>" not in html
+    assert "副标题" in html
+    assert "<figure" not in html and "<figcaption" not in html
+    assert "参考资料" in html and "关注公众号" in html
+    # 预览仍使用带 <style> 的主题 HTML
+    preview = client.get(f"{base}/preview").text
+    assert "<style>" in preview and 'class="cover"' in preview
+
+
+def test_export_embeds_local_assets(
+    client: TestClient, register: Any, tmp_path: Path
+) -> None:
+    pid = seed(client, register, with_illustrations=False)
+    base = f"/api/projects/{pid}"
+    buffer = BytesIO()
+    Image.new("RGB", (80, 60)).save(buffer, "PNG")
+    (tmp_path / "assets").mkdir()
+    with patch("app.api.pipeline.get_settings") as settings:
+        settings.return_value.data_dir = tmp_path
+        upload = client.post(f"{base}/illustrate/s1/upload", content=buffer.getvalue())
+        upload.raise_for_status()
+        image_url = upload.json()["project"]["illustrations"]["sections"][0]["candidates"][0]["imageUrl"]
+        assert image_url.startswith("/assets/")
+        client.post(f"{base}/layout", json={}).raise_for_status()
+
+        html = client.get(f"{base}/export.html").text
+        markdown = client.get(f"{base}/export.md").text
+        preview = client.get(f"{base}/preview").text
+
+    assert "data:image/png;base64," in html
+    assert f'src="{image_url}"' not in html
+    assert "data:image/png;base64," in markdown
+    assert f"]({image_url})" not in markdown
+    # 预览仍走服务端静态资源，无需内联
+    assert f'src="{image_url}"' in preview
+
+
 def test_layout_qinglan_theme(client: TestClient, register: Any) -> None:
     pid = seed(client, register)
     res = client.post(f"/api/projects/{pid}/layout", json={"options": {"theme": "qinglan"}})
@@ -290,8 +355,9 @@ def test_contents_and_source_visibility() -> None:
         options = {"theme": theme, "showContents": True, "showSources": True}
         shown = run_layout(article, research=RESEARCH, options=options)
         assert "条参考资料" not in shown["html"] and "节 · 约" not in shown["html"]
-        assert "本文看点" in shown["html"] and "正文 [0][1]" in shown["html"]
-        assert shown["html"].index("开场白 [0]。") < shown["html"].index("本文看点")
+        assert "本文看点" in shown["html"] and "（据 s.com）" in shown["html"]
+        assert "[0][1]" not in shown["html"] and "[0][1]" not in shown["markdown"]
+        assert shown["html"].index("开场白（据 s.com）。") < shown["html"].index("本文看点")
         assert "参考资料" in shown["markdown"]
 
 
@@ -359,6 +425,106 @@ def test_choose_illustration_clears_layout_keeps_cover(client: TestClient, regis
 def test_choose_illustration_without_illustrations(client: TestClient) -> None:
     p = create_project(client)
     res = client.put(f"/api/projects/{p['id']}/illustrate/s1/choose", json={"candidateId": "x"})
+    assert res.status_code == 404
+
+
+def test_choose_gallery_image_adds_research_image_to_candidates(
+    client: TestClient, register: Any
+) -> None:
+    research = {
+        **RESEARCH,
+        "images": [
+            {
+                "id": "research-1",
+                "imageUrl": "/assets/research-1.jpg",
+                "pageUrl": "https://example.com/a",
+                "pageTitle": "资料图一",
+                "siteName": "example.com",
+                "width": 1200,
+                "height": 800,
+                "sourceIndex": 0,
+            },
+            {
+                "id": "research-2",
+                "imageUrl": "/assets/research-2.jpg",
+                "pageUrl": "https://example.com/b",
+                "pageTitle": "资料图二",
+            },
+        ],
+    }
+    p = create_project(client)
+    pid = p["id"]
+    run_step(client, register, pid, "research", research)
+    run_step(client, register, pid, "outline", OUTLINE)
+    run_step(client, register, pid, "content", ARTICLE)
+    run_step(client, register, pid, "illustrate", ILLUSTRATIONS)
+    client.post(f"/api/projects/{pid}/layout", json={}).raise_for_status()
+
+    url = f"/api/projects/{pid}/illustrate/s1/gallery"
+    res = client.put(url, json={"imageUrl": "/assets/research-2.jpg"})
+    assert res.status_code == 200
+    project = res.json()["project"]
+    section = project["illustrations"]["sections"][0]
+    picked = next(c for c in section["candidates"] if c["imageUrl"] == "/assets/research-2.jpg")
+    assert section["chosenId"] == picked["id"]
+    assert picked["kind"] == "original"
+    assert picked["caption"] == "资料图二"
+    assert picked["pageUrl"] == "https://example.com/b"
+    assert project["layout"] is None
+
+    # 再次选择同一张不会重复加入候选
+    again = client.put(url, json={"imageUrl": "/assets/research-2.jpg"}).json()["project"]
+    images = [c for c in again["illustrations"]["sections"][0]["candidates"] if c["imageUrl"] == "/assets/research-2.jpg"]
+    assert len(images) == 1
+
+    assert client.put(url, json={"imageUrl": "/assets/missing.jpg"}).status_code == 404
+    assert client.put(f"/api/projects/{pid}/illustrate/nope/gallery", json={"imageUrl": "/assets/research-1.jpg"}).status_code == 404
+    locked = client.put(f"/api/projects/{pid}/illustrate/s1/choose", json={"locked": True})
+    assert locked.status_code == 200
+    assert client.put(url, json={"imageUrl": "/assets/research-1.jpg"}).status_code == 400
+
+
+def test_choose_gallery_image_without_illustrations(client: TestClient) -> None:
+    p = create_project(client)
+    res = client.put(f"/api/projects/{p['id']}/illustrate/s1/gallery", json={"imageUrl": "/assets/a.jpg"})
+    assert res.status_code == 404
+
+
+def test_update_illustration_caption(client: TestClient, register: Any) -> None:
+    pid = seed(client, register)
+    base = f"/api/projects/{pid}/illustrate/s1/caption"
+    assert client.post(f"/api/projects/{pid}/layout", json={}).status_code == 200
+
+    res = client.put(base, json={"candidateId": "img1", "caption": " 新的准确图注 "})
+    assert res.status_code == 200
+    project = res.json()["project"]
+    section = project["illustrations"]["sections"][0]
+    assert section["candidates"][0]["caption"] == "新的准确图注"
+    assert project["layout"] is None
+    assert project["cover"] == COVER
+
+    # 锁定配图后仍可修正图注
+    client.put(f"/api/projects/{pid}/illustrate/s1/choose", json={"locked": True}).raise_for_status()
+    res = client.put(base, json={"candidateId": "img1", "caption": "锁定后修正"})
+    assert res.status_code == 200
+    assert res.json()["project"]["illustrations"]["sections"][0]["candidates"][0]["caption"] == "锁定后修正"
+
+    assert client.put(base, json={"candidateId": "nope", "caption": "x"}).status_code == 404
+    assert (
+        client.put(
+            f"/api/projects/{pid}/illustrate/nope/caption",
+            json={"candidateId": "img1", "caption": "x"},
+        ).status_code
+        == 404
+    )
+
+
+def test_update_illustration_caption_without_illustrations(client: TestClient) -> None:
+    p = create_project(client)
+    res = client.put(
+        f"/api/projects/{p['id']}/illustrate/s1/caption",
+        json={"candidateId": "img1", "caption": "x"},
+    )
     assert res.status_code == 404
 
 

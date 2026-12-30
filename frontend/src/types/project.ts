@@ -7,6 +7,7 @@ export interface SourceHit {
   angle?: string
   index?: number
   placeholder?: boolean
+  manual?: boolean
   content?: string
   contentStatus?: 'ok' | 'failed' | 'empty' | 'skipped' | string
   contentError?: string
@@ -61,6 +62,7 @@ export interface Research {
   digest: ResearchDigest | null
   degraded: boolean
   note: string
+  autoSupplemented?: boolean
 }
 
 export interface OutlineSection {
@@ -74,6 +76,7 @@ export interface OutlineSection {
 }
 
 export interface Outline {
+  articleType?: string
   title: string
   titleCandidates?: string[]
   subtitle: string
@@ -81,6 +84,7 @@ export interface Outline {
   angle: string
   audience: string
   targetWords: number
+  suggestedWords?: number
   sections: OutlineSection[]
 }
 
@@ -158,12 +162,19 @@ export interface LayoutResult {
 }
 
 export interface CoverBrief {
+  event?: string
+  company?: string
+  people?: string
+  tool?: string
   concept: string
   subject: string
   scene: string
   palette: string
   mood: string
   negative: string
+  evidence?: string
+  needsText?: boolean
+  keyInfo?: string
   error?: string
 }
 
@@ -180,6 +191,9 @@ export interface Cover {
   brief: CoverBrief
   prompt: string
   style: string
+  font?: string
+  textTheme?: string
+  textMode?: string
   size: string
   materials: string[]
   variants: CoverVariant[]
@@ -200,6 +214,7 @@ export interface Author {
 
 export interface Requirements {
   brief?: Record<string, string>
+  articleType?: string
   author?: Author | null
   words: number
   extra: string

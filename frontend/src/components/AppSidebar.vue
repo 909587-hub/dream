@@ -39,11 +39,11 @@ function openProject(id: string): void {
       </button>
     </div>
 
-    <button class="btn primary block" data-testid="new-topic" @click="ui.openNewTopic()">
+    <button class="btn primary block side-new" data-testid="new-topic" @click="ui.openNewTopic()">
       + 新建选题
     </button>
 
-    <div>
+    <div class="side-projects">
       <div class="side-title">我的项目 · {{ projects.list.length }}</div>
       <input v-if="projects.list.length" v-model="query" class="project-search" type="search"
         placeholder="搜索标题或选题" aria-label="搜索标题或选题" @keydown.esc.stop="query = ''" />

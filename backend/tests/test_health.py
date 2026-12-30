@@ -18,6 +18,19 @@ def test_health_shape():
     assert [t["key"] for t in body["themes"]] == ["clean", "paper", "night", "qinglan"]
     assert {"key": "qinglan", "label": "青蓝古金"} in body["themes"]
     assert [s["key"] for s in body["coverStyles"]] == ["photo", "editorial", "tech", "minimal"]
+    assert [f["key"] for f in body["coverFonts"]] == [
+        "auto",
+        "sans",
+        "serif",
+        "kai",
+        "brush",
+        "xiaowei",
+        "smiley",
+        "huangyou",
+        "kuaile",
+        "longcang",
+    ]
+    assert [t["key"] for t in body["coverTextThemes"]] == ["auto", "dark", "warm", "ink", "fresh"]
 
     assert body["imagePolicy"]["minWidth"] == 480
     assert body["imagePolicy"]["candidatesPerSection"] == 6

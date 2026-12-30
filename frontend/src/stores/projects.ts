@@ -99,6 +99,20 @@ export const useProjectsStore = defineStore('projects', () => {
     return project
   }
 
+  async function pickImage(sectionId: string, imageUrl: string): Promise<Project> {
+    if (!current.value) throw new Error('没有打开的项目')
+    const { project } = await api.pickIllustrationImage(current.value.id, sectionId, imageUrl)
+    if (current.value?.id === project.id) current.value = project
+    return project
+  }
+
+  async function updateCaption(sectionId: string, candidateId: string, caption: string): Promise<Project> {
+    if (!current.value) throw new Error('没有打开的项目')
+    const { project } = await api.updateIllustrationCaption(current.value.id, sectionId, candidateId, caption)
+    if (current.value?.id === project.id) current.value = project
+    return project
+  }
+
   async function chooseCover(variantId: string | null): Promise<Project> {
     if (!current.value) throw new Error('没有打开的项目')
     const { project } = await api.chooseCover(current.value.id, variantId)
@@ -126,6 +140,8 @@ export const useProjectsStore = defineStore('projects', () => {
     saveBrief,
     layout,
     chooseImage,
+    pickImage,
+    updateCaption,
     uploadImage,
     chooseCover,
     clear,

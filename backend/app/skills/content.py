@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.pipeline.author import with_author_override
-from app.pipeline.content import FULL_SYSTEM, build_author_context, build_content_prompt
+from app.pipeline.article_types import article_type_label
+from app.pipeline.content import build_author_context, build_content_prompt, content_system
 from app.pipeline.materials import content_source_indexes
 from app.skills.base import build_preview, input_item, model_call
 
@@ -26,7 +27,7 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "content",
     "name": "生成正文",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "description": "按大纲与资料正文撰写公众号正文：素材使用资料搜集保存的网页正文而不是摘要，文风只读取作者档案；整篇一次生成，前言用具体事实或问题切入，结尾收在判断或大纲给的提问上；生成后不再自动审读或修订。",
     "step": "content",
     "runnable": True,
@@ -46,6 +47,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
 
     outline = arts.get("outline") if isinstance(arts.get("outline"), dict) else None
     research = arts.get("research") if isinstance(arts.get("research"), dict) else {}
+    system = content_system(outline.get("articleType") if outline else None)
 
     inputs = [
         input_item(
@@ -56,7 +58,8 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             present=bool(outline and outline.get("sections")),
             required=True,
             summary=(
-                f"{outline.get('title') or '未命名'} · {len(outline.get('sections') or [])} 节 · 约 {outline.get('targetWords')} 字"
+                f"{outline.get('title') or '未命名'} · {article_type_label(outline.get('articleType'))} · "
+                f"{len(outline.get('sections') or [])} 节 · 约 {outline.get('targetWords')} 字"
                 if outline
                 else "尚未生成大纲"
             ),
@@ -69,7 +72,6 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             {
                 "sourceCount": len(research.get("sources") or []),
                 "contentCount": len(content_source_indexes(research)),
-                "brief": research.get("brief"),
                 "sources": [
                     {
                         "index": i,
@@ -129,7 +131,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             "write",
             "整篇撰写正文",
             "writer",
-            system=FULL_SYSTEM,
+            system=system,
             prompt=content_prompt,
             output_fields=[
                 {"key": "intro", "label": "无标题前言", "type": "string"},

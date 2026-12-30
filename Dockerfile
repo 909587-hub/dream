@@ -21,6 +21,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# 封面标题/关键信息叠加需要中文字体（均为可免费商用的开源字体）：
+# 思源黑体/宋体（Noto CJK）、文鼎楷体/明体（Arphic）、文泉驿微米黑；另有仓库内置的 OFL 字体
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk \
+        fonts-arphic-ukai \
+        fonts-arphic-uming \
+        fonts-wqy-microhei \
+        fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
+
 # 依赖从锁文件安装（backend/requirements.lock 由 Python 3.12 干净环境 pip freeze 生成）
 COPY backend/requirements.lock ./requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock

@@ -21,16 +21,20 @@ const words = ref(props.project.requirements.words)
 
 const research = computed(() => props.project.research)
 const fields = {
-  theme: '文章主题', question: '读者真正关心的问题', hook: '切入的引子或场景', thesis: '文章主线判断',
-  counter: '反方观点或不同看法',
-  genre: '文章类型（默认公众号文章）', audience: '目标读者', takeaway: '读者收获', avoid: '避免方向',
+  theme: '搜集主题与范围', question: '想通过资料弄清的核心问题', avoid: '资料搜集要避开的方向',
 }
 const brief = ref<Record<string, string>>({})
 const saving = ref(false)
 const planning = ref(false)
 const preview = ref(false)
+/** 只保留精简后的搜集方向字段，避免旧项目残留字段被提交 */
+function pickBrief(source?: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.keys(fields).map((key) => [key, source?.[key] ?? '']),
+  )
+}
 watch(() => [props.project.id, research.value?.brief] as const, () => {
-  brief.value = { ...(props.project.requirements.brief ?? research.value?.brief) }
+  brief.value = pickBrief(props.project.requirements.brief ?? research.value?.brief)
   preview.value = false
 }, { immediate: true })
 watch([topic, notes], () => {
@@ -46,7 +50,7 @@ async function plan(): Promise<void> {
       `/projects/${encodeURIComponent(id)}/brief/preview`, 'POST', { topic: topic.value, notes: notes.value },
     )
     if (id !== props.project.id) return
-    brief.value = result.brief
+    brief.value = pickBrief(result.brief)
     preview.value = true
   } catch (error) {
     ui.notify(error instanceof Error ? error.message : String(error), true)
@@ -57,8 +61,8 @@ async function plan(): Promise<void> {
 async function start(): Promise<void> {
   if (job.busyFor(props.project.id)) return
   const t = topic.value.trim() || props.project.topic
-  const confirmed = { ...brief.value }
-  if (!confirmed.theme?.trim()) return ui.notify('请填写文章主题', true)
+  const confirmed = pickBrief(brief.value)
+  if (!confirmed.theme?.trim()) return ui.notify('请填写搜集主题', true)
   saving.value = true
   const requirements = {
     ...props.project.requirements,
@@ -82,7 +86,7 @@ async function start(): Promise<void> {
   <aside class="card step-actions" aria-label="选题操作栏">
     <h3>确定选题</h3>
     <p class="desc">
-      可手动填写创作方向，或让模型分析。确认后仅保存选题，不启动搜索。
+      可手动填写搜集方向，或让模型分析。它只指导资料搜集，不影响后续大纲与正文的写法。确认后仅保存选题，不启动搜索。
     </p>
     <label>选题</label>
     <textarea v-model="topic" :disabled="planning" data-testid="research-topic" rows="2"></textarea>
@@ -102,7 +106,7 @@ async function start(): Promise<void> {
     </div>
     <div class="acts">
       <button class="btn" :class="{ primary: !preview }" :disabled="planning || saving || job.busyFor(project.id)" @click="plan">
-        {{ planning ? '正在分析…' : research || preview ? '重新分析创作方向' : '分析创作方向' }}
+        {{ planning ? '正在分析…' : research || preview ? '重新分析搜集方向' : '分析搜集方向' }}
       </button>
       <button class="btn primary" data-testid="confirm-topic" :disabled="planning || saving || job.busyFor(project.id) || !topic.trim() || !brief.theme?.trim()" @click="start">
         {{ saving ? '保存中…' : '确认选题，进入资料搜集 →' }}
@@ -110,8 +114,8 @@ async function start(): Promise<void> {
     </div>
   </aside>
   <div class="card">
-    <h3>创作方向</h3>
-    <p class="desc">先确定文章真正要写什么。文章主题必填，其余可按需补充。</p>
+    <h3>搜集方向</h3>
+    <p class="desc">只用于指导资料搜集，不预设文章结构、论点或写法。搜集主题必填，其余可按需补充。</p>
     <label v-for="(label, key) in fields" :key="key">{{ label }}
       <textarea v-model="brief[key]" maxlength="800" rows="2" :disabled="planning || saving || job.busyFor(project.id)"></textarea>
     </label>

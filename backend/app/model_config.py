@@ -45,12 +45,15 @@ class SearchProviderConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     label: str = ""
+    apiKeyEnv: str | None = None
+    baseUrl: str = ""
 
 
 class SearchConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     chain: list[str] = Field(default_factory=list)
+    parallel: list[str] = Field(default_factory=list)
     providers: dict[str, SearchProviderConfig] = Field(default_factory=dict)
 
 
@@ -80,6 +83,9 @@ class ModelsConfig(BaseModel):
         for name in self.search.chain:
             if name not in self.search.providers:
                 raise ValueError(f'搜索链路引用了未声明的 provider "{name}"')
+        for name in self.search.parallel:
+            if name not in self.search.providers:
+                raise ValueError(f'并发搜索引用了未声明的 provider "{name}"')
         return self
 
 

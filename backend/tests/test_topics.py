@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -13,13 +14,17 @@ from app.services.rate_limit import RateLimiter
 from app.services.topic_profile import TopicProfile
 
 
+def _recent_date(days_ago: int = 2) -> str:
+    return (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+
+
 def _hit(title: str, url: str, **extra: Any) -> dict[str, Any]:
     return {
         "title": title,
         "url": url,
         "snippet": f"{title} 摘要",
         "site": "example.com",
-        "date": "2026-12-01",
+        "date": _recent_date(),
         **extra,
     }
 
@@ -159,6 +164,37 @@ async def test_topic_suggest_dedups_and_normalizes(monkeypatch: pytest.MonkeyPat
     assert stats["hotClusters"] == 0
 
 
+async def test_topic_suggest_retries_with_fewer_topics_on_truncated_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_search = FakeSearch(
+        [
+            _ok([_hit("新闻一", "https://a.test/1")]),
+            _ok([_hit("官网二", "https://b.test/2")]),
+            _ok([_hit("热议三", "https://c.test/3")]),
+        ]
+    )
+    prompts: list[str] = []
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            raise topics_pipeline.LLMError("模型未返回合法 JSON：{\"topics\": [")
+        return {"topics": [{"title": "重试选题", "sourceIndexes": [0]}]}, None
+
+    monkeypatch.setattr(topics_pipeline.search_provider, "search", fake_search)
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+
+    profile = TopicProfile(max_topics=10)
+    out = await topics_pipeline.run_topic_suggest("人工智能", profile=profile)
+
+    assert "最多输出 10 个选题" in prompts[0]
+    assert len(prompts) == 2
+    assert "最多 5 个选题" in prompts[1]
+    assert out["topics"][0]["title"] == "重试选题"
+    assert "选题归纳失败" not in out["note"]
+
+
 async def test_topic_suggest_no_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_search = FakeSearch([_ok([]), _ok([]), _ok([], note="搜索源报错")])
     monkeypatch.setattr(topics_pipeline.search_provider, "search", fake_search)
@@ -244,8 +280,10 @@ async def test_topic_suggest_rescores_model_output(monkeypatch: pytest.MonkeyPat
         "relevance": 8.0,
         "angleValue": 9.0,
         "styleBonus": 2.0,
+        "sourceBonus": 0.0,
         "total": 8.3,
     }
+    assert a["prioritySources"] == []
     # 非法分数夹取：heat=10, relevance=0, angleValue 非数字 → 默认 5；无风格加成
     b = by_title["越界选题"]
     assert b["scores"]["heat"] == 10.0
@@ -827,3 +865,67 @@ def test_topics_api_passes_history_stats(
     res = client.post("/api/topics/suggest", json={"industry": "人工智能"})
     assert res.status_code == 200, res.text
     assert seen["history_stats"]["totalProjects"] == 0
+
+
+# ---------- 时效性 ----------
+
+
+def test_source_age_days_parses_common_formats() -> None:
+    now = datetime(2026, 12, 29, 12, 0).astimezone()
+    assert topics_pipeline._source_age_days({"date": "2026-12-28"}, now) == 1
+    assert topics_pipeline._source_age_days({"date": "2026/12/20"}, now) == 9
+    assert topics_pipeline._source_age_days({"date": "2026年12月25日"}, now) == 4
+    assert topics_pipeline._source_age_days({"date": "3天前"}, now) == 3
+    assert topics_pipeline._source_age_days({"date": "昨天"}, now) == 1
+    assert topics_pipeline._source_age_days({"date": "2026-12-29T08:00:00Z"}, now) == 0
+    assert topics_pipeline._source_age_days({"date": "2027-01-05"}, now) == 0
+    assert topics_pipeline._source_age_days({"date": ""}, now) is None
+    assert topics_pipeline._source_age_days({"date": "很久以前"}, now) is None
+    assert topics_pipeline._source_age_days({"date": "2026-13-40"}, now) is None
+
+
+async def test_topic_suggest_drops_stale_news_and_prompts_recency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_search = FakeSearch(
+        [
+            _ok(
+                [
+                    _hit("很旧的新闻", "https://a.test/old", date=_recent_date(90)),
+                    _hit("三天前的新闻", "https://a.test/fresh", date=_recent_date(3)),
+                    _hit("无日期的资料", "https://a.test/nodate", date=""),
+                ]
+            ),
+            _ok([_hit("官方近况", "https://b.test/1", date=_recent_date(5))]),
+            _ok([_hit("社交近况", "https://c.test/1", date=_recent_date(1))]),
+        ]
+    )
+    captured: dict[str, Any] = {}
+
+    async def fake_complete_json(role: str, *, system: str, prompt: str) -> tuple[Any, None]:
+        captured.update({"role": role, "system": system, "prompt": prompt})
+        return ({"topics": []}, None)
+
+    monkeypatch.setattr(topics_pipeline.search_provider, "search", fake_search)
+    monkeypatch.setattr(topics_pipeline.llm_provider, "complete_json", fake_complete_json)
+
+    out = await topics_pipeline.run_topic_suggest("人工智能")
+
+    urls = [s["url"] for s in out["sources"]]
+    assert "https://a.test/old" not in urls
+    assert urls == [
+        "https://a.test/fresh",
+        "https://a.test/nodate",
+        "https://b.test/1",
+        "https://c.test/1",
+    ]
+    # 编号保持连续，与过滤后的 sources 下标一致
+    assert [s["index"] for s in out["sources"]] == [0, 1, 2, 3]
+    assert out["stats"]["filteredStale"] == 1
+    assert "已过滤 1 条" in out["note"]
+
+    assert "近一周" in fake_search.calls[0]["query"]
+    assert "严格关注时效性" in captured["system"]
+    assert "优先最近 7 天内" in captured["prompt"]
+    assert "很旧的新闻" not in captured["prompt"]
+    assert "3 天前" in captured["prompt"]

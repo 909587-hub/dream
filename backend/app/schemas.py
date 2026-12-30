@@ -19,6 +19,7 @@ class AuthorProfile(BaseModel):
 
 class RequirementsIn(BaseModel):
     brief: dict[str, str] | None = None
+    articleType: str | None = None
     author: AuthorProfile | None = None
     words: int = Field(default=2000, ge=100, le=100_000)
     extra: str = ""

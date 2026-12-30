@@ -14,7 +14,7 @@ from app.pipeline.research import (
 from app.skills.base import build_preview, input_item, model_call, search_call
 
 OUTPUT_FIELDS: list[dict[str, str]] = [
-    {"key": "brief", "label": "创作方向", "type": "object", "description": "确认或生成的创作方向"},
+    {"key": "brief", "label": "搜集方向", "type": "object", "description": "确认或生成的资料搜集方向"},
     {
         "key": "angles",
         "label": "检索角度",
@@ -28,10 +28,16 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
         "description": "去重后的网页：标题、链接、站点、日期、摘要、所属角度，以及整页正文与抓取状态",
     },
     {
+        "key": "imageQueries",
+        "label": "配图检索词",
+        "type": "string[]",
+        "description": "独立图片搜集实际使用的画面检索词，与文字检索角度分开规划",
+    },
+    {
         "key": "images",
         "label": "图片素材",
         "type": "object[]",
-        "description": "从资料网页提取、校验并保存到本地 assets 的配图（含远程原图地址），供配图与封面复用",
+        "description": "独立图片搜索结果与资料网页配图合并、校验并保存到本地 assets 的配图（含远程原图地址），供配图与封面复用",
     },
     {
         "key": "digest.summary",
@@ -74,8 +80,8 @@ OUTPUT_FIELDS: list[dict[str, str]] = [
 MANIFEST: dict[str, Any] = {
     "key": "research",
     "name": "搜集资料",
-    "version": "1.3.0",
-    "description": "先让模型把选题拆成 4-6 个互补检索词，并发搜索并按 URL/标题去重，再抓取每篇资料网页的整页正文保存，同时下载校验网页配图到本地素材库，最后把检索结果归纳成结构化素材包（事实、引述、缺口）。",
+    "version": "1.4.0",
+    "description": "先让模型把选题拆成 4-6 个互补检索词和 2-3 个画面检索词，文字与图片分开搜集：文字检索并发搜索并按 URL/标题去重、抓取整页正文；图片检索独立走图片搜索，直接取原图地址（只返回网页时回退抓页取图），同时下载校验资料网页配图到本地素材库，最后把检索结果归纳成结构化素材包（事实、引述、缺口）。",
     "step": "research",
     "runnable": True,
     "requires": ["topic"],
@@ -118,6 +124,14 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         intent="research",
         note="按 URL 与标题去重并保留首次出现顺序；单个检索词失败不影响其他角度。",
     )
+    image_search = search_call(
+        "按画面检索词搜集配图",
+        "（由上一步返回的 2-3 个 imageAngles 画面检索词决定，并行执行）",
+        limit=10,
+        intent="image",
+        key="image_search",
+        note="与文字检索分开：图片搜索直接返回原图地址时直接下载校验；只返回网页地址时回退抓取结果页配图；未规划画面词时按选题兜底。",
+    )
 
     scope = (confirmed or {}).get("theme") or topic
     brief_for_digest = confirmed or {key: "…" for key in BRIEF_FIELDS}
@@ -153,7 +167,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         ),
         input_item(
             "brief",
-            "已确认的创作方向",
+            "已确认的搜集方向",
             "选题步骤确认 / 本次任务参数",
             confirmed,
             present=bool(confirmed),
@@ -171,11 +185,13 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
             prompt=angle_prompt,
             output_fields=[
                 {"key": "angles", "label": "检索词", "type": "string[]"},
-                *([] if confirmed else [{"key": "brief", "label": "创作方向", "type": "object"}]),
+                {"key": "imageAngles", "label": "配图检索词", "type": "string[]"},
+                *([] if confirmed else [{"key": "brief", "label": "搜集方向", "type": "object"}]),
             ],
-            note="已确认方向时只返回检索词；否则同时返回创作方向。失败时退回 3 个默认检索词。",
+            note="已确认方向时只返回检索词；否则同时返回搜集方向。imageAngles 直接描述画面主体，供独立图片搜集使用；缺失时按选题兜底。",
         ),
         search,
+        image_search,
         model_call(
             "digest",
             "归纳素材包",
@@ -195,7 +211,7 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
 
     warnings: list[str] = []
     if "brief" in params and isinstance(raw_brief, dict) and not confirmed:
-        warnings.append("创作方向缺少主题（theme），本次会按未确认处理")
+        warnings.append("搜集方向缺少主题（theme），本次会按未确认处理")
     if not search["chain"]:
         warnings.append("未配置搜索链路（config/models.json 的 search.chain）")
     if not topic.strip():
@@ -208,9 +224,9 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
         params={"brief": confirmed} if confirmed else {},
         warnings=warnings,
         notes=[
-            "检索角度由“规划检索方向”返回后才会确定；素材包提示词中的创作方向与检索结果均为运行时填入。",
+            "检索角度由“规划检索方向”返回后才会确定；素材包提示词中的搜集方向与检索结果均为运行时填入。",
             "去重后会抓取每篇资料网页的整页正文（最多 5 万字），存入 sources[].content，并记录抓取状态。",
-            "同时会下载校验资料网页配图，保存到 data/assets 本地素材库并写入 images，供配图与封面步骤复用。",
+            "同时会独立执行图片检索（intent=image），与资料网页配图轮流合并去重后保存到 data/assets 本地素材库并写入 images，供配图与封面步骤复用。",
             "若所有检索词都没有结果，会直接返回 degraded 状态和说明，不调用归纳模型。",
         ],
     )

@@ -2,6 +2,8 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { useJobStore } from '../stores/job'
 import { useProjectsStore } from '../stores/projects'
 import type { Project } from '../types/project'
 import StepResearch from './StepResearch.vue'
@@ -95,6 +97,103 @@ describe('StepResearch', () => {
     expect(gallery.get('img').attributes('src')).toBe('/assets/research-img1.png')
     expect(gallery.text()).toContain('现场图')
     expect(gallery.text()).toContain('资料 [0]')
+  })
+
+  it('prefills gap input and posts gap supplement params', async () => {
+    const project = makeProject({
+      topic: 'AI 芯片',
+      angles: ['AI 芯片 进展'],
+      degraded: false,
+      note: '',
+      digest: {
+        summary: '概述',
+        angles: [],
+        facts: [],
+        quotes: [],
+        gaps: ['缺少市场份额', '缺少价格'],
+      },
+      sources: [],
+      images: [],
+    })
+    const w = setup(project)
+    const gapInput = w.get('[data-testid="gap-input"]').element as HTMLTextAreaElement
+    expect(gapInput.value).toBe('缺少市场份额\n缺少价格')
+
+    const runSpy = vi.fn().mockResolvedValue(undefined)
+    useJobStore().run = runSpy
+    await w.get('[data-testid="run-gap-search"]').trigger('click')
+    await flushPromises()
+    expect(runSpy).toHaveBeenCalledWith('p1', 'research', expect.objectContaining({
+      mode: 'gaps',
+      gaps: ['缺少市场份额', '缺少价格'],
+    }))
+  })
+
+  it('falls back to digest gaps when the gap input is cleared', async () => {
+    const project = makeProject({
+      topic: 'AI 芯片',
+      angles: [],
+      degraded: false,
+      note: '',
+      digest: { summary: 's', angles: [], facts: [], quotes: [], gaps: ['缺少数据'] },
+      sources: [],
+      images: [],
+    })
+    const w = setup(project)
+    const runSpy = vi.fn().mockResolvedValue(undefined)
+    useJobStore().run = runSpy
+    useProjectsStore().refresh = vi.fn().mockResolvedValue(undefined)
+    await w.get('[data-testid="gap-input"]').setValue('   ')
+    await w.get('[data-testid="run-gap-search"]').trigger('click')
+    await flushPromises()
+    expect(runSpy).toHaveBeenCalledWith('p1', 'research', expect.objectContaining({
+      mode: 'gaps',
+    }))
+    expect(runSpy.mock.calls[0][2].gaps).toBeUndefined()
+  })
+
+  it('adds a manual source from a pasted link and clears the form', async () => {
+    const project = makeProject({
+      topic: 'AI 芯片',
+      angles: ['AI 芯片 进展'],
+      degraded: false,
+      note: '',
+      digest: null,
+      sources: [],
+      images: [],
+    })
+    const w = setup(project)
+    const runSpy = vi.fn().mockResolvedValue(undefined)
+    useJobStore().run = runSpy
+    useProjectsStore().refresh = vi.fn().mockResolvedValue(undefined)
+    await w.get('[data-testid="manual-url"]').setValue('https://manual.example.com/a')
+    await w.get('[data-testid="manual-title"]').setValue('手写标题')
+    await w.get('[data-testid="add-manual-source"]').trigger('click')
+    await flushPromises()
+    expect(runSpy).toHaveBeenCalledWith('p1', 'research', expect.objectContaining({
+      mode: 'manual',
+      manual: { url: 'https://manual.example.com/a', title: '手写标题', content: '' },
+    }))
+    const url = w.get('[data-testid="manual-url"]').element as HTMLInputElement
+    expect(url.value).toBe('')
+  })
+
+  it('warns instead of running when the manual source is empty', async () => {
+    const project = makeProject({
+      topic: 'AI 芯片',
+      angles: [],
+      degraded: false,
+      note: '',
+      digest: null,
+      sources: [],
+      images: [],
+    })
+    const w = setup(project)
+    const runSpy = vi.fn().mockResolvedValue(undefined)
+    useJobStore().run = runSpy
+    await w.get('[data-testid="add-manual-source"]').trigger('click')
+    await flushPromises()
+    expect(runSpy).not.toHaveBeenCalled()
   })
 
   it('hides the image card when no images were saved', () => {

@@ -42,6 +42,12 @@ def test_looks_like_content_image() -> None:
     assert scrape.looks_like_content_image("https://a.com/photo_60x60.jpg") is False
     assert scrape.looks_like_content_image("https://a.com/photo-100x100.png") is False
     assert scrape.looks_like_content_image("ftp://a.com/photo.jpg") is False
+    # 路径段包含 logo/icon 字样但不是整词（moblogo）不应被误判
+    assert (
+        scrape.looks_like_content_image("https://imagecn.gasgoo.com/moblogo/News/UEditor/1.png")
+        is True
+    )
+    assert scrape.looks_like_content_image("https://a.com/logo/photo.jpg") is False
 
 
 def test_first_from_srcset() -> None:
@@ -322,6 +328,70 @@ async def test_fetch_image_returns_bytes(public_dns: None) -> None:
     assert (await scrape.fetch_image(bad))["ok"] is False
 
 
+def test_parse_images_container_lazy_and_background() -> None:
+    html = """<html><head><title>T</title></head><body>
+<div class="commonContainer" data-original="https://cdn.example.com/lazy-body.jpg"></div>
+<div class="thumb" data-src="/images/thumb.jpg" style="background-image:url('/images/bg.jpg')"></div>
+<a data-url="https://news.example.com/other.html">链接</a>
+<div data-original="https://news.example.com/not-image.html"></div>
+<div style="background: url(https://cdn.example.com/bg2.png)"></div>
+</body></html>"""
+    imgs = scrape.parse_images(html, "https://news.example.com/a.html")
+    assert [im["imageUrl"] for im in imgs] == [
+        "https://cdn.example.com/lazy-body.jpg",
+        "https://news.example.com/images/thumb.jpg",
+        "https://news.example.com/images/bg.jpg",
+        "https://cdn.example.com/bg2.png",
+    ]
+
+
+@respx.mock
+async def test_probe_image_retries_without_resize_query(public_dns: None) -> None:
+    thumb = "https://cdn.example.com/pic.jpg?imageMogr2/thumbnail/!170x100r/gr"
+    respx.get(thumb).mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(170, 100, total=100), headers={"content-type": "image/png"}
+        )
+    )
+    full = "https://cdn.example.com/pic.jpg"
+    respx.get(full).mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(1280, 720), headers={"content-type": "image/png"}
+        )
+    )
+    probe = await scrape.probe_image(thumb, min_width=480)
+    assert probe["ok"] is True
+    assert probe["width"] == 1280
+
+    # 去掉查询参数后仍失败 → 返回原始拒绝原因
+    bad = "https://cdn.example.com/narrow.png?w=170"
+    respx.get(bad).mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(170, 100, total=9000), headers={"content-type": "image/png"}
+        )
+    )
+    respx.get("https://cdn.example.com/narrow.png").mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(200, 100, total=9000), headers={"content-type": "image/png"}
+        )
+    )
+    res = await scrape.probe_image(bad, min_width=480)
+    assert res["ok"] is False
+    assert res["reason"].startswith("宽度仅")
+
+
+@respx.mock
+async def test_probe_image_uses_page_referer(public_dns: None) -> None:
+    url = "https://cdn.example.com/a.png"
+    respx.get(url).mock(
+        return_value=httpx.Response(
+            200, content=png_bytes(1280, 720), headers={"content-type": "image/png"}
+        )
+    )
+    await scrape.probe_image(url, referer="https://news.example.com/a.html")
+    assert respx.calls.last.request.headers["referer"] == "https://news.example.com/a.html"
+
+
 # ---------- 网页正文提取 ----------
 
 ARTICLE_PAGE = """<!doctype html>
@@ -422,3 +492,35 @@ async def test_fetch_page_ok_and_failures(public_dns: None) -> None:
     assert evil["ok"] is False
     assert "拒绝访问内网地址" in evil["reason"]
     assert not secret.called
+
+
+def test_parse_images_placeholder_alt_url() -> None:
+    html = """<html><head><title>T</title></head><body>
+<img alt="https://www2.autoimg.cn/chejiahaodfs/g31/M0B/B7/F3/autohomecar__abc.jpg"
+ class="auto-react-image-placeholder" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"/>
+<img alt="//cdn.example.com/from-title.png" title="//cdn.example.com/from-title.png"/>
+<img src="data:image/gif;base64,xx" alt="普通说明文字，不是图片地址">
+<img alt="https://news.example.com/other.html" src="data:image/gif;base64,xx">
+</body></html>"""
+    imgs = scrape.parse_images(html, "https://news.example.com/a.html")
+    assert [im["imageUrl"] for im in imgs] == [
+        "https://www2.autoimg.cn/chejiahaodfs/g31/M0B/B7/F3/autohomecar__abc.jpg",
+        "https://cdn.example.com/from-title.png",
+    ]
+    assert imgs[0]["caption"] == (
+        "https://www2.autoimg.cn/chejiahaodfs/g31/M0B/B7/F3/autohomecar__abc.jpg"
+    )
+
+
+def test_parse_images_from_script_json() -> None:
+    html = """<html><head><title>T</title></head><body>
+<script>window.__DATA__ = {"content":"<p>x</p><img src=\\"https:\\/\\/cdn.example.com\\/editor-1.jpg\\">",
+"more":"//cdn.example.com/editor-2.png?x_image_process=text/abc"};</script>
+<script>var loader = "https://cdn.example.com/app.js";</script>
+<script src="https://cdn.example.com/lib.js"></script>
+</body></html>"""
+    imgs = scrape.parse_images(html, "https://news.example.com/a.html")
+    assert [im["imageUrl"] for im in imgs] == [
+        "https://cdn.example.com/editor-1.jpg",
+        "https://cdn.example.com/editor-2.png?x_image_process=text/abc",
+    ]

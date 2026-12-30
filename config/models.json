@@ -26,6 +26,24 @@
       "kind": "openai",
       "baseUrl": "https://llm-xugn1tc8oofhguea.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
       "apiKeyEnv": "PROVIDER_BAILIAN_API_KEY"
+    },
+    "gpt-images": {
+      "label": "图片模型",
+      "kind": "openai",
+      "baseUrl": "https://apinebula.cc/v1",
+      "apiKeyEnv": "PROVIDER_GPT_IMAGES_API_KEY"
+    },
+    "kimi": {
+      "label": "Kimi",
+      "kind": "openai",
+      "baseUrl": "https://apinebula.cc/v1",
+      "apiKeyEnv": "PROVIDER_KIMI_API_KEY"
+    },
+    "deepseek": {
+      "label": "DeepSeek",
+      "kind": "openai",
+      "baseUrl": "https://api.deepseek.com",
+      "apiKeyEnv": "PROVIDER_DEEPSEEK_API_KEY"
     }
   },
   "$roleComment": "按用途声明角色。流水线只认角色名，不认具体模型。",
@@ -47,20 +65,20 @@
       "model": "gpt-6.3-astra",
       "api": "chat",
       "temperature": 0.6,
-      "maxOutputTokens": 8000
+      "maxOutputTokens": 16000
     },
     "writer": {
       "label": "正文写作",
-      "provider": "openai",
-      "model": "gpt-6.3-astra",
+      "provider": "deepseek",
+      "model": "deepseek-v4-pro",
       "api": "chat",
       "temperature": 0.75,
       "maxOutputTokens": 16000
     },
     "vision": {
       "label": "配图审核（看图判断是否贴题）",
-      "provider": "openai",
-      "model": "gpt-6.3-astra",
+      "provider": "gpt-images",
+      "model": "gpt-image-2.6",
       "api": "chat",
       "temperature": 0.2,
       "maxOutputTokens": 2000
@@ -68,19 +86,38 @@
     "image": {
       "label": "封面 / 示意图生成",
       "provider": "ark",
-      "model": "doubao-seedream-5-0-flash-260915",
+      "model": "doubao-seedream-5-5-261028",
       "api": "images",
       "size": "2048x1152",
       "watermark": false
     }
   },
-  "$searchComment": "配图与资料的搜索来源，按顺序尝试，第一个可用的生效。",
+  "$searchComment": "parallel 里的搜索源并发检索并合并去重（结果不足或失败时继续按 chain 顺序兜底）。",
   "search": {
     "chain": [
+      "serper",
+      "bailian",
       "ark",
       "mock"
     ],
+    "parallel": [
+      "serper",
+      "bailian"
+    ],
     "providers": {
+      "serper": {
+        "label": "Serper（Google 搜索）",
+        "apiKeyEnv": "SERPER_API_KEY",
+        "baseUrl": "https://google.serper.dev",
+        "gl": "cn",
+        "hl": "zh-cn"
+      },
+      "bailian": {
+        "label": "阿里百炼联网搜索增强版（MCP）",
+        "apiKeyEnv": "PROVIDER_BAILIAN_API_KEY",
+        "baseUrl": "https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp",
+        "tool": "bailian_web_search"
+      },
       "ark": {
         "label": "方舟联网搜索",
         "role": "research"

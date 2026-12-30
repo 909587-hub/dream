@@ -1,4 +1,4 @@
-"""选题步骤的 Skill：把选题和补充要求整理成可编辑的创作方向。"""
+"""选题步骤的 Skill：把选题和补充要求整理成只用于资料搜集的搜集方向。"""
 
 from __future__ import annotations
 
@@ -9,50 +9,34 @@ from app.skills.base import build_preview, input_item, model_call
 
 OUTPUT_FIELDS: list[dict[str, str]] = [
     {
-        "key": "genre",
-        "label": "文章类型",
-        "type": "string",
-        "description": "默认公众号文章，如事件解读 / 观点分析 / 行业观察",
-    },
-    {
         "key": "theme",
-        "label": "文章主题与范围",
+        "label": "搜集主题与范围",
         "type": "string",
-        "description": "这篇文章真正要写的对象和边界",
+        "description": "这次资料搜集要查清的主题和边界",
     },
-    {"key": "hook", "label": "切入的引子或场景", "type": "string", "description": "开头从哪里带入"},
     {
         "key": "question",
-        "label": "读者真正关心的问题",
+        "label": "想弄清的核心问题",
         "type": "string",
-        "description": "全文要回答的核心问题",
+        "description": "资料要回答的核心问题",
     },
     {
-        "key": "thesis",
-        "label": "文章主线判断",
+        "key": "avoid",
+        "label": "搜集避开的方向",
         "type": "string",
-        "description": "贯穿全文的主线观点",
+        "description": "搜集资料时不要偏向的内容",
     },
-    {
-        "key": "counter",
-        "label": "反方观点",
-        "type": "string",
-        "description": "需要回应或反驳的不同看法",
-    },
-    {"key": "audience", "label": "目标读者", "type": "string", "description": "写给谁看"},
-    {"key": "avoid", "label": "避免方向", "type": "string", "description": "不要写成的样子"},
-    {"key": "takeaway", "label": "读者收获", "type": "string", "description": "读完能带走什么"},
 ]
 
 MANIFEST: dict[str, Any] = {
     "key": "topic",
-    "name": "规划创作方向",
-    "version": "1.1.0",
-    "description": "读取选题、补充要求和写作要求，由模型提炼文章主题、主线判断、读者与避免方向。确认后只保存选题，不启动搜索。",
+    "name": "规划搜集方向",
+    "version": "1.2.0",
+    "description": "读取选题和补充要求，由模型提炼资料搜集的主题、核心问题与避开方向。只作用于资料搜集，不预设文章结构、论点或写法。确认后只保存选题，不启动搜索。",
     "step": "topic",
     "runnable": False,
     "requires": [],
-    "models": [{"role": "outline", "purpose": "把选题与补充要求整理成创作方向"}],
+    "models": [{"role": "outline", "purpose": "把选题与补充要求整理成资料搜集方向"}],
     "outputs": OUTPUT_FIELDS,
 }
 
@@ -83,12 +67,12 @@ def preview(project: Any, arts: dict[str, Any], params: dict[str, Any]) -> dict[
     calls = [
         model_call(
             "brief",
-            "分析创作方向",
+            "分析搜集方向",
             "outline",
             system=BRIEF_SYSTEM,
             prompt=prompt,
             output_fields=OUTPUT_FIELDS,
-            note="返回的字段会填入下方“创作方向”表单，可手动修改后再确认。",
+            note="返回的字段会填入下方“搜集方向”表单，可手动修改后再确认；只作用于资料搜集。",
         )
     ]
     warnings: list[str] = []

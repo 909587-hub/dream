@@ -46,6 +46,7 @@ def build_vision_prompt(
         f"正文：{(section.get('markdown') or '')[:2400]}\n"
         f"来源：{candidate.get('pageUrl')} {candidate.get('pageTitle')} {candidate.get('pageDate')}\n"
         "请判断这张图是否合适。"
+        '只返回 JSON：{"suitable": true, "reason": "一句具体理由", "caption": "客观中文图注"}。'
     )
 
 
@@ -364,6 +365,20 @@ def is_usable_image(url: Any) -> bool:
     return isinstance(url, str) and (url.startswith("/assets/") or bool(re.match(r"^https?:", url)))
 
 
+def research_image_candidate(im: dict[str, Any]) -> dict[str, Any] | None:
+    """把一张资料图片转成配图候选；地址不可用时返回 None。"""
+    url = im.get("imageUrl")
+    if not is_usable_image(url):
+        return None
+    candidate = {**im}
+    candidate.setdefault("id", hash_id(url))
+    candidate.setdefault("kind", "original")
+    candidate.setdefault("caption", im.get("pageTitle") or "")
+    candidate.setdefault("siteName", host_of(im.get("pageUrl") or ""))
+    candidate.setdefault("credit", build_credit(candidate))
+    return candidate
+
+
 def research_candidates(
     images: list[dict[str, Any]], section: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -381,13 +396,9 @@ def research_candidates(
         if not is_usable_image(url) or url in seen:
             continue
         seen.add(url)
-        candidate = {**im}
-        candidate.setdefault("id", hash_id(url))
-        candidate.setdefault("kind", "original")
-        candidate.setdefault("caption", im.get("pageTitle") or "")
-        candidate.setdefault("siteName", host_of(im.get("pageUrl") or ""))
-        candidate.setdefault("credit", build_credit(candidate))
-        out.append(candidate)
+        candidate = research_image_candidate(im)
+        if candidate is not None:
+            out.append(candidate)
     out.sort(key=lambda item: 0 if item.get("sourceIndex") in cited else 1)
     return out[: _policy().candidatesPerSection or 6]
 
@@ -403,7 +414,9 @@ async def _extract_for_page(page: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def _probe_one(im: dict[str, Any], min_width: int) -> dict[str, Any] | None:
-    p = await probe_image(im["imageUrl"], min_width=min_width)
+    p = await probe_image(
+        im["imageUrl"], min_width=min_width, referer=str(im.get("pageUrl") or "")
+    )
     return {**im, **p} if p.get("ok") else None
 
 
@@ -414,13 +427,32 @@ async def collect_from_pages(
     policy = _policy()
     per = policy.candidatesPerSection or 6
 
-    # 并发抓取各个页面的图
-    extracted = await asyncio.gather(*(_extract_for_page(p) for p in pages[:5]))
+    # 图片搜索结果自带原图地址的直接采用，不再去抓结果页
+    direct: list[dict[str, Any]] = []
+    page_only: list[dict[str, Any]] = []
+    for page in pages:
+        image_url = page.get("imageUrl")
+        if isinstance(image_url, str) and is_usable_image(image_url):
+            direct.append(
+                {
+                    "imageUrl": image_url,
+                    "pageUrl": page.get("url"),
+                    "pageTitle": page.get("title"),
+                    "pageDate": page.get("date"),
+                    "caption": page.get("title") or page.get("snippet") or "",
+                    "siteName": page.get("site") or host_of(page.get("url") or image_url),
+                }
+            )
+        else:
+            page_only.append(page)
+
+    # 只返回网页地址的结果（百炼/方舟等）并发抓取页面配图
+    extracted = await asyncio.gather(*(_extract_for_page(p) for p in page_only[:5]))
 
     # 同一张图可能出现在多个页面，按图片 URL 去重
     flat: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for lst in extracted:
+    for lst in [direct, *extracted]:
         for im in lst:
             if im["imageUrl"] in seen:
                 continue
@@ -481,6 +513,39 @@ def _suitable_value(value: Any) -> bool | None:
     return None
 
 
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# 模型偶尔不按 JSON 输出，用关键词兜底；先判负面词（“不合适”里也含“合适”）
+_BAD_WORDS = ("不合适", "不适合", "不建议", "不推荐", "不贴题", "关系不大", "无关")
+_GOOD_WORDS = ("建议采用", "推荐采用", "可采用", "可以使用", "合适", "适合", "贴题")
+
+
+def _parse_vision_reply(text: str) -> dict[str, Any] | None:
+    """解析视觉审核回复：优先 JSON，解析不到时按关键词兜底。"""
+    raw = _THINK_RE.sub("", text or "")
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    if m:
+        try:
+            v = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            v = None
+        if isinstance(v, dict):
+            suitable = _suitable_value(v.get("suitable"))
+            if suitable is not None:
+                return {
+                    "suitable": suitable,
+                    "reason": str(v.get("reason") or ""),
+                    "caption": str(v.get("caption") or ""),
+                }
+    m = re.search(r"suitable\s*[\"']?\s*[:=]\s*[\"']?(true|false)", raw, re.IGNORECASE)
+    if m:
+        return {"suitable": m.group(1).lower() == "true", "reason": "", "caption": ""}
+    if any(word in raw for word in _BAD_WORDS):
+        return {"suitable": False, "reason": raw.strip()[:200], "caption": ""}
+    if any(word in raw for word in _GOOD_WORDS):
+        return {"suitable": True, "reason": raw.strip()[:200], "caption": ""}
+    return None
+
+
 async def _vision_one(
     c: dict[str, Any], section: dict[str, Any], article: dict[str, Any]
 ) -> dict[str, Any]:
@@ -491,20 +556,14 @@ async def _vision_one(
             prompt=build_vision_prompt(article, section, c),
             images=[c.get("remoteUrl") or c["imageUrl"]],
         )
-        m = re.search(r"\{.*\}", comp.text or "", re.DOTALL)
-        if not m:
-            return c
-        v = json.loads(m.group(0))
-        if not isinstance(v, dict):
-            return c
-        suitable = _suitable_value(v.get("suitable"))
-        if suitable is None:
+        parsed = _parse_vision_reply(comp.text or "")
+        if not parsed:
             return c
         return {
             **c,
-            "visionOk": suitable,
-            "visionReason": str(v.get("reason") or ""),
-            "caption": v.get("caption") or c.get("caption"),
+            "visionOk": parsed["suitable"],
+            "visionReason": parsed["reason"],
+            "caption": parsed["caption"] or c.get("caption"),
         }
     except Exception:  # noqa: BLE001 — 视觉复核失败不影响原候选
         return c

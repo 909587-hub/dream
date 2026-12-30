@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import OutlineSectionEditor from './OutlineSectionEditor.vue'
 import { useStepJob } from '../composables/useStepJob'
+import { useHealthStore } from '../stores/health'
 import { useProjectsStore } from '../stores/projects'
 import { useUiStore } from '../stores/ui'
 import type { Outline, Project } from '../types/project'
@@ -9,6 +10,7 @@ import type { Outline, Project } from '../types/project'
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ go: [step: 'content'] }>()
 const projects = useProjectsStore()
+const health = useHealthStore()
 const ui = useUiStore()
 const { job, runStep } = useStepJob()
 
@@ -20,12 +22,32 @@ function cloneOutline(o: Outline | null): Outline | null {
 const draft = ref<Outline | null>(cloneOutline(props.project.outline))
 const saving = ref(false)
 
+const articleTypes = computed(() => {
+  if (health.data?.articleTypes?.length) return health.data.articleTypes
+  return [
+    { key: 'auto', label: '自动判断' },
+    { key: 'hotspot', label: '热点快讯' },
+    { key: 'investigative', label: '调查报道' },
+    { key: 'announcement', label: '官方公告解读' },
+    { key: 'explainer', label: '深度解读' },
+    { key: 'opinion', label: '观点评论' },
+  ]
+})
+const articleType = ref(
+  props.project.outline?.articleType || props.project.requirements.articleType || 'auto',
+)
+
 watch(
   () => [props.project.id, props.project.outline] as const,
   () => {
     draft.value = cloneOutline(props.project.outline)
+    articleType.value =
+      props.project.outline?.articleType || props.project.requirements.articleType || 'auto'
   },
 )
+watch(articleType, (value) => {
+  if (draft.value) draft.value.articleType = value
+})
 
 const totalWords = computed(() =>
   (draft.value?.sections || []).reduce((a, s) => a + (Number(s.wordBudget) || 0), 0),
@@ -33,7 +55,9 @@ const totalWords = computed(() =>
 
 async function generate(): Promise<void> {
   if (job.busyFor(props.project.id)) return
-  await runStep('outline')
+  const params: Record<string, unknown> = {}
+  if (articleType.value && articleType.value !== 'auto') params.articleType = articleType.value
+  await runStep('outline', params)
 }
 
 function resetDraft(): void {
@@ -94,6 +118,13 @@ async function save(next: boolean): Promise<void> {
     <p class="desc">
       大纲完全可编辑：改标题、调顺序、增删章节、写配图提示。确认无误后保存，再进入正文生成。
     </p>
+    <label>文章类型</label>
+    <select v-model="articleType" data-testid="outline-article-type">
+      <option v-for="t in articleTypes" :key="t.key" :value="t.key">{{ t.label }}</option>
+    </select>
+    <div class="desc">
+      类型决定大纲的结构、标题风格和篇幅，并在正文写作时保持一致；“自动判断”由模型根据选题决定。
+    </div>
     <div class="acts">
       <button
         :class="['btn', { primary: !project.outline }]"
@@ -119,16 +150,12 @@ async function save(next: boolean): Promise<void> {
     </div>
   </aside>
 
-  <div v-if="project.research?.brief?.theme" class="card">
-    <h3>创作主线</h3>
-    <p>{{ project.research.brief.theme }}</p>
-    <p class="desc">{{ project.research.brief.question }} {{ project.research.brief.thesis }}</p>
-  </div>
   <template v-if="draft">
     <div class="card">
       <h3>文章信息</h3>
       <label>标题</label>
-      <input v-model="draft.title" data-testid="outline-title" />
+      <input v-model="draft.title" data-testid="outline-title" maxlength="64" />
+      <div class="desc">公众号标题最多 64 字，当前 {{ draft.title?.length || 0 }}/64</div>
       <div v-if="draft.titleCandidates?.length" class="title-candidates">
         <span class="desc">标题候选（点击替换）：</span>
         <button
@@ -144,7 +171,8 @@ async function save(next: boolean): Promise<void> {
         </button>
       </div>
       <label>导语 / 副标题</label>
-      <input v-model="draft.subtitle" />
+      <input v-model="draft.subtitle" maxlength="120" />
+      <div class="desc">公众号摘要最多 120 字，当前 {{ draft.subtitle?.length || 0 }}/120；留空时公众号会自动抓取正文前 54 字</div>
       <label>结尾提问（可选，正文结尾会留给读者）</label>
       <input
         v-model="draft.endingQuestion"
@@ -164,7 +192,19 @@ async function save(next: boolean): Promise<void> {
       <div class="row">
         <div>
           <label>目标字数</label>
-          <input v-model.number="draft.targetWords" type="number" />
+          <input v-model.number="draft.targetWords" data-testid="outline-target-words" type="number" />
+          <div v-if="draft.suggestedWords" class="desc" data-testid="outline-words-suggestion" style="margin-top: 4px">
+            按文章需要建议约 {{ draft.suggestedWords }} 字
+            <button
+              v-if="draft.suggestedWords !== Number(draft.targetWords)"
+              type="button"
+              class="btn sm"
+              data-testid="adopt-words-suggestion"
+              @click="draft.targetWords = draft.suggestedWords"
+            >
+              采用建议
+            </button>
+          </div>
         </div>
       </div>
     </div>

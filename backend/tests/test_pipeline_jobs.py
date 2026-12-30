@@ -314,6 +314,7 @@ def test_handler_cover_regenerates_existing_layout(
         on_progress: Any = None,
         *,
         research: Any = None,
+        article_type: Any = "",
     ) -> dict:
         called.update(
             article=article, illustrations=illustrations, options=options, research=research
@@ -402,6 +403,7 @@ def test_handler_cover_accepts_flat_params_and_no_layout(
         on_progress: Any = None,
         *,
         research: Any = None,
+        article_type: Any = "",
     ) -> dict:
         called["options"] = options
         return {

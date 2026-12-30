@@ -7,6 +7,7 @@ export interface TopicScores {
   relevance: number
   angleValue: number
   styleBonus: number
+  sourceBonus?: number
   total: number
 }
 
@@ -29,6 +30,7 @@ export interface SuggestedTopic {
   hotIndexes?: number[]
   scores?: TopicScores
   scoreReasons?: Partial<TopicScoreReasons>
+  prioritySources?: string[]
   clickPotential?: string
   framework?: string
   workload?: string
@@ -44,6 +46,7 @@ export interface TopicSource {
   date?: string
   category: string
   index: number
+  prioritySource?: string
 }
 
 export interface HotClusterMember {

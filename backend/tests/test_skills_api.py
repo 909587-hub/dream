@@ -10,14 +10,9 @@ from tests.conftest import create_project, wait_job
 
 RESEARCH: dict[str, Any] = {
     "brief": {
-        "genre": "事件解读",
-        "theme": "AI 芯片价格战",
-        "hook": "从财报切入",
+        "theme": "AI 芯片行业搜集范围",
         "question": "价格战怎么打起来的",
-        "thesis": "成本结构决定降价空间",
-        "audience": "公众号读者",
         "avoid": "写成股评",
-        "takeaway": "看懂算力成本",
     },
     "topic": "AI 芯片价格战背后的算力账",
     "angles": ["AI 芯片 价格战"],
@@ -213,55 +208,36 @@ def test_topic_preview_shows_topic_notes_and_prompt(client: TestClient) -> None:
     call = data["calls"][0]
     assert call["role"] == "outline"
     assert call["provider"] and call["model"]
-    assert "公众号主编" in call["system"]
+    assert "公众号内容编辑" in call["system"]
+    assert "不预设文章结构、论点或写法" in call["system"]
     assert "AI 芯片价格战" in call["prompt"]
     assert "重点解释成本结构" in call["prompt"]
     assert "重点写成本" in call["prompt"]
     assert "api_key" not in str(data).lower() and "apikey" not in str(data).lower()
-    assert [o["key"] for o in data["outputs"]] == [
-        "genre",
-        "theme",
-        "hook",
-        "question",
-        "thesis",
-        "counter",
-        "audience",
-        "avoid",
-        "takeaway",
-    ]
+    assert [o["key"] for o in data["outputs"]] == ["theme", "question", "avoid"]
 
 
 def test_research_preview_unconfirmed_and_confirmed(client: TestClient) -> None:
     p = create_project(client, topic="AI 芯片")
     data = _preview(client, p["id"], "research")
     calls = data["calls"]
-    assert [c["key"] for c in calls] == ["angles", "search", "digest"]
+    assert [c["key"] for c in calls] == ["angles", "search", "image_search", "digest"]
     assert calls[0]["prompt"] == "选题：AI 芯片"
     assert "互补检索词" in calls[0]["system"]
     assert calls[1]["kind"] == "search"
     assert calls[1]["limit"] == 8
-    assert "运行时插入" in calls[2]["prompt"]
-    assert "检索结果：" in calls[2]["prompt"]
+    assert calls[1]["intent"] == "research"
+    assert calls[2]["kind"] == "search"
+    assert calls[2]["limit"] == 10
+    assert calls[2]["intent"] == "image"
+    assert "运行时插入" in calls[3]["prompt"]
+    assert "检索结果：" in calls[3]["prompt"]
 
-    confirmed = {
-        key: "值"
-        for key in (
-            "genre",
-            "theme",
-            "hook",
-            "question",
-            "thesis",
-            "counter",
-            "audience",
-            "avoid",
-            "takeaway",
-        )
-    }
-    confirmed["theme"] = "AI 芯片产业"
+    confirmed = {"theme": "AI 芯片产业", "question": "值", "avoid": "值"}
     data2 = _preview(client, p["id"], "research", {"brief": confirmed})
-    assert "已确认的创作方向" in data2["calls"][0]["prompt"]
+    assert "已确认的搜集方向" in data2["calls"][0]["prompt"]
     assert "AI 芯片产业" in data2["calls"][0]["prompt"]
-    assert "AI 芯片产业" in data2["calls"][2]["prompt"]
+    assert "AI 芯片产业" in data2["calls"][3]["prompt"]
     assert {i["key"]: i for i in data2["inputs"]}["brief"]["present"] is True
 
     # 缺少主题的 brief 会被忽略并提示
@@ -275,7 +251,8 @@ def test_outline_preview_uses_same_prompt_as_execution(client: TestClient, regis
     call = data["calls"][0]
     assert call["role"] == "outline"
     assert "公众号主编" in call["system"]
-    assert "创作方向：" in call["prompt"]
+    assert "AI 芯片行业搜集范围" not in call["prompt"]
+    assert "创作方向：" not in call["prompt"] and "搜集方向：" not in call["prompt"]
     assert "来源一的完整正文，包含成本结构数据。" in call["prompt"]
     assert "来源一" in call["prompt"]
     assert "摘要一" not in call["prompt"]
@@ -321,7 +298,7 @@ def test_content_preview_short_mode(client: TestClient, register: Any) -> None:
     assert [c["key"] for c in calls] == ["write"]
     assert calls[0]["role"] == "writer"
     assert "公众号读者" in calls[0]["system"]
-    assert "参考素材（资料原文，全部可用资料都在这里" in calls[0]["prompt"]
+    assert "参考素材（资料原文，是论证用的证据库，不是写作提纲" in calls[0]["prompt"]
     assert "[0] 来源一" in calls[0]["prompt"]
     # 来源二没有被大纲 sourceIndexes 提到，也要进入正文提示词
     assert "[1] 来源二" in calls[0]["prompt"]
@@ -332,6 +309,7 @@ def test_content_preview_short_mode(client: TestClient, register: Any) -> None:
     assert "某人：「原话」" not in calls[0]["prompt"]
     assert "缺数据" not in calls[0]["prompt"]
     assert "原始选题：AI 芯片价格战背后的算力账" in calls[0]["prompt"]
+    assert "AI 芯片行业搜集范围" not in calls[0]["prompt"]
     assert any("可用素材：2 条" in n for n in data["notes"])
     assert [o["key"] for o in data["outputs"]][-1] == "words"
 
@@ -343,7 +321,9 @@ def test_content_preview_long_article_uses_whole_prompt(client: TestClient, regi
     assert data["params"] == {"mode": "full", "targetWords": 4200}
     assert [c["key"] for c in data["calls"]] == ["write"]
     call = data["calls"][0]
-    assert call["system"].startswith("你是指定角色本人")
+    assert call["system"].startswith("文章类型：")
+    assert "优先级：文章类型要求 > 作者档案 > 下面的通用规则" in call["system"]
+    assert "你是指定角色本人" in call["system"]
     assert "一次写成完整文章" in call["system"]
     assert "1. （id：s1）价格战怎么打起来的" in call["prompt"]
     assert "2. （id：s2）成本从哪里省" in call["prompt"]
@@ -431,12 +411,26 @@ def test_cover_preview_shows_brief_and_image_prompt(client: TestClient, register
     assert calls["image"]["kind"] == "image"
     assert calls["image"]["size"] == "1024x1024"
     assert "参考图提供的是文章中的真实画面素材" in calls["image"]["prompt"]
-    assert "科技产品大片风格" in calls["image"]["prompt"]
+    assert "科技感视觉大片" in calls["image"]["prompt"]
+    assert "请围绕文章里的公司、人物、工具和具体事件构思封面画面" in calls["brief"]["prompt"]
     options = {i["key"]: i for i in data["inputs"]}["options"]
     assert options["value"]["count"] == 3
     assert data["params"]["count"] == 3
     assert "3 次" in calls["image"]["note"]
     assert "附带 1 张参考图" in calls["image"]["note"]
+
+
+def test_cover_preview_auto_style_by_genre(client: TestClient, register: Any) -> None:
+    pid = _seed(client, register)
+    data = _preview(client, pid, "cover", {"options": {}})
+    calls = {c["key"]: c for c in data["calls"]}
+    assert "封面风格：根据文章体裁自动选择" in calls["brief"]["prompt"]
+    assert "photo（写实摄影" in calls["brief"]["prompt"]
+    assert "style" in [o["key"] for o in calls["brief"]["outputFields"]]
+    assert any("按文章体裁自动匹配" in w for w in data["warnings"])
+    options = {i["key"]: i for i in data["inputs"]}["options"]
+    assert options["value"]["style"] == "auto"
+    assert data["params"]["style"] == "auto"
 
 
 def test_cover_preview_unknown_style_warns(client: TestClient, register: Any) -> None:

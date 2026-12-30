@@ -260,3 +260,25 @@ async def test_complete_json_validated_retries_once(monkeypatch: pytest.MonkeyPa
     )
     with pytest.raises(Exception):  # noqa: B017 — 第二次仍不合法时抛出校验错误
         await complete_json_validated("outline", _Outline, prompt="给个名字")
+
+
+@respx.mock
+async def test_complete_json_max_tokens_override_and_finish_reason(ark_key: None) -> None:
+    route = respx.post(f"{ARK_BASE}/chat/completions").mock(
+        return_value=httpx.Response(200, json=_chat_response('{"ok": true}'))
+    )
+    data, comp = await complete_json("outline", prompt="返回 JSON", max_tokens=16000)
+    assert data == {"ok": True}
+    assert comp.finish_reason == "stop"
+    body = httpx.Response(200, content=route.calls.last.request.content).json()
+    assert body["max_tokens"] == 16000
+
+
+@respx.mock
+async def test_complete_json_truncated_empty_text_raises_clear_error(ark_key: None) -> None:
+    resp = _chat_response("")
+    resp["choices"][0]["finish_reason"] = "length"
+    respx.post(f"{ARK_BASE}/chat/completions").mock(return_value=httpx.Response(200, json=resp))
+    with pytest.raises(LLMError) as ei:
+        await complete_json("outline", prompt="返回 JSON")
+    assert "截断" in ei.value.message

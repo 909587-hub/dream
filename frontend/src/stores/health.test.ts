@@ -10,6 +10,7 @@ const sample: HealthResponse = {
   search: [{ provider: 'mock', label: '离线占位', ready: true, probed: true, degraded: true }],
   themes: [{ key: 'clean', label: '简洁白' }],
   coverStyles: [{ key: 'photo', label: '写实摄影' }],
+  coverFonts: [{ key: 'auto', label: '自动匹配风格' }],
   imagePolicy: {
     preferOriginal: true,
     fallbackToGenerated: true,

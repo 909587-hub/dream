@@ -57,6 +57,30 @@ describe('StepOutline', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows the suggested target words and adopts it on click', async () => {
+    const project = makeProject()
+    project.outline!.suggestedWords = 2800
+    const { w } = await setup(project)
+
+    const hint = w.get('[data-testid="outline-words-suggestion"]')
+    expect(hint.text()).toContain('2800')
+    const wordsInput = () => w.get('[data-testid="outline-target-words"]').element as HTMLInputElement
+    expect(wordsInput().value).toBe('2000')
+
+    await hint.get('button').trigger('click')
+    expect(wordsInput().value).toBe('2800')
+    expect(w.find('[data-testid="outline-words-suggestion"] button').exists()).toBe(false)
+  })
+
+  it('hides the suggestion when it matches the current target words', async () => {
+    const project = makeProject()
+    project.outline!.suggestedWords = 2000
+    const { w } = await setup(project)
+
+    expect(w.get('[data-testid="outline-words-suggestion"]').text()).toContain('2000')
+    expect(w.find('[data-testid="outline-words-suggestion"] button').exists()).toBe(false)
+  })
+
   it('fills the title from a candidate and saves the ending question', async () => {
     const project = makeProject()
     const { w, projects } = await setup(project)
@@ -83,6 +107,37 @@ describe('StepOutline', () => {
         endingQuestion: '你会怎么选？',
         titleCandidates: ['候选标题一', '候选标题二'],
       }),
+    )
+  })
+})
+
+describe('StepOutline article type', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('shows article type selector and saves the chosen type with outline', async () => {
+    const project = makeProject()
+    project.outline!.articleType = 'hotspot'
+    const { w, projects } = await setup(project)
+    const select = w.get('[data-testid="outline-article-type"]').element as HTMLSelectElement
+    expect(select.value).toBe('hotspot')
+
+    const options = Array.from(select.options).map((o) => o.value)
+    expect(options).toEqual(
+      expect.arrayContaining(['auto', 'hotspot', 'investigative', 'announcement', 'explainer', 'opinion']),
+    )
+
+    const saveSpy = vi.spyOn(projects, 'saveOutline').mockImplementation(async (outline) => {
+      projects.current = { ...project, outline }
+      return projects.current
+    })
+    await w.get('[data-testid="outline-article-type"]').setValue('investigative')
+    await w.get('[data-testid="save-outline"]').trigger('click')
+    await flushPromises()
+
+    expect(saveSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ articleType: 'investigative' }),
     )
   })
 })

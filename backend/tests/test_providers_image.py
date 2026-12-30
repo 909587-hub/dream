@@ -71,7 +71,8 @@ async def test_generate_image_request_and_response(ark_key: None) -> None:
 
 
 @respx.mock
-async def test_generate_image_errors(ark_key: None) -> None:
+async def test_generate_image_errors(ark_key: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(image_mod, "RETRY_DELAYS", ())
     respx.post(ARK_IMAGES).mock(
         return_value=httpx.Response(400, json={"error": {"message": "内容不合规"}})
     )
@@ -142,3 +143,42 @@ def test_save_asset_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     path2 = save_asset_bytes(b"X", "a/b c", ".exe!")
     assert path2 == "/assets/a_b_c.jpg"
     assert (tmp_path / "a_b_c.jpg").read_bytes() == b"X"
+
+
+@respx.mock
+async def test_generate_image_retries_html_error_page(
+    ark_key: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(image_mod, "RETRY_DELAYS", (0.0, 0.0))
+    html_page = (
+        "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head>"
+        "<body><h1>Bad gateway</h1></body></html>"
+    )
+    route = respx.post(ARK_IMAGES).mock(
+        side_effect=[
+            httpx.Response(502, text=html_page),
+            httpx.Response(200, json={"data": [{"url": "https://cdn/ok.png"}]}),
+        ]
+    )
+    img = await generate_image(prompt="p")
+    assert img["url"] == "https://cdn/ok.png"
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_generate_image_html_error_message_is_readable(
+    ark_key: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(image_mod, "RETRY_DELAYS", (0.0,))
+    html_page = (
+        "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head>"
+        "<body>" + "<p>cloudflare</p>" * 100 + "</body></html>"
+    )
+    route = respx.post(ARK_IMAGES).mock(return_value=httpx.Response(502, text=html_page))
+    with pytest.raises(ImageError) as ei:
+        await generate_image(prompt="p")
+    msg = str(ei.value)
+    assert "返回非 JSON（HTTP 502）" in msg
+    assert "502 Bad Gateway" in msg
+    assert "<html" not in msg and len(msg) < 220
+    assert route.call_count == 2

@@ -33,6 +33,7 @@ function healthData(): HealthResponse {
     ],
     themes: [{ key: 'clean', label: '清爽' }],
     coverStyles: [{ key: 'editorial', label: '杂志插画' }],
+  coverFonts: [{ key: 'auto', label: '自动匹配风格' }],
     imagePolicy: {
       preferOriginal: true,
       fallbackToGenerated: true,

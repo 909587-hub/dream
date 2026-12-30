@@ -20,7 +20,7 @@ const SKILLS_BY_STEP: Record<StepKey, string[]> = {
 }
 
 const SKILL_NAMES: Record<string, string> = {
-  topic: '规划创作方向',
+  topic: '规划搜集方向',
   research: '搜集资料',
   outline: '生成大纲',
   content: '生成正文',

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import copy
+import mimetypes
 import re
 from io import BytesIO
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
@@ -21,7 +23,8 @@ from app.db import get_session
 from app.errors import BadRequestError, NotFoundError
 from app.models import Project
 from app.pipeline.content import article_markdown, count_words
-from app.pipeline.layout import run_layout
+from app.pipeline.illustrate import research_image_candidate
+from app.pipeline.layout import render_wechat_html, run_layout, wrap_wechat_html
 from app.pipeline.outline import normalize_outline
 from app.pipeline.research import BRIEF_FIELDS, preview_brief
 from app.services import artifacts as artifact_service
@@ -46,6 +49,15 @@ class LayoutRequest(BaseModel):
 class ChooseImageRequest(BaseModel):
     candidateId: str | None = None
     locked: bool | None = None
+
+
+class GalleryImageRequest(BaseModel):
+    imageUrl: str
+
+
+class CaptionRequest(BaseModel):
+    candidateId: str
+    caption: str = ""
 
 
 class ChooseCoverRequest(BaseModel):
@@ -73,6 +85,42 @@ def _attachment_name(project: Project, arts: dict[str, Any], ext: str) -> str:
     return quote(str(title), safe="!'()*-._~") + ext
 
 
+_ASSET_SRC_RE = re.compile(r'(src=")/assets/([^"]+)"')
+_MD_ASSET_RE = re.compile(r"(\]\(/assets/)([^)]+)\)")
+
+
+def _local_asset_data_uri(name: str) -> str | None:
+    """把 data/assets 下的本地图片转成 data URI，供离线导出的 HTML/Markdown 使用。"""
+    assets_dir = (get_settings().data_dir / "assets").resolve()
+    clean = unquote(name).split("?", 1)[0].split("#", 1)[0]
+    path = (assets_dir / clean).resolve()
+    try:
+        path.relative_to(assets_dir)
+    except ValueError:
+        return None
+    if not path.is_file():
+        return None
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    payload = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{payload}"
+
+
+def _inline_local_assets_html(html: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        uri = _local_asset_data_uri(match.group(2))
+        return f'{match.group(1)}{uri}"' if uri else match.group(0)
+
+    return _ASSET_SRC_RE.sub(replace, html)
+
+
+def _inline_local_assets_markdown(markdown: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        uri = _local_asset_data_uri(match.group(2))
+        return f"{match.group(1)}{uri})" if uri else match.group(0)
+
+    return _MD_ASSET_RE.sub(replace, markdown)
+
+
 # ---------- 第 2 步：保存前端编辑后的大纲 ----------
 
 
@@ -97,9 +145,9 @@ async def save_brief(
 ) -> dict[str, Any]:
     _, arts = await _load(session, project_id)
     if not arts.get("research") or not body.get("theme", "").strip():
-        raise BadRequestError("请先搜集资料并填写文章主题")
+        raise BadRequestError("请先搜集资料并填写搜集主题")
     if any(key not in BRIEF_FIELDS or len(value) > 800 for key, value in body.items()):
-        raise BadRequestError("创作方向字段不正确或超过800字")
+        raise BadRequestError("搜集方向字段不正确或超过800字")
     research = {**arts["research"], "brief": {key: value.strip() for key, value in body.items()}}
     await artifact_service.save_artifact(
         session, project_id, "research", research, invalidate_downstream=False
@@ -313,6 +361,69 @@ async def choose_illustration(
     return await _save_illustrations(session, project_id, illustrations)
 
 
+@router.put("/projects/{project_id}/illustrate/{section_id}/gallery")
+async def choose_gallery_image(
+    project_id: str,
+    section_id: str,
+    body: GalleryImageRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """从资料图库中选图：把资料图片加入当前章节候选并设为选中。"""
+    _, arts = await _load(session, project_id)
+    illustrations = arts.get("illustrations")
+    if not isinstance(illustrations, dict):
+        raise NotFoundError("章节不存在")
+    illustrations = copy.deepcopy(illustrations)
+    sections = illustrations.get("sections") or []
+    sec = next((s for s in sections if s.get("sectionId") == section_id), None)
+    if sec is None:
+        raise NotFoundError("章节不存在")
+    if sec.get("locked"):
+        raise BadRequestError("请先解锁当前配图")
+    images = (arts.get("research") or {}).get("images") or []
+    image = next(
+        (im for im in images if isinstance(im, dict) and im.get("imageUrl") == body.imageUrl),
+        None,
+    )
+    if image is None:
+        raise NotFoundError("资料图片不存在")
+    candidate = research_image_candidate(image)
+    if candidate is None:
+        raise BadRequestError("图片地址不可用")
+    candidates = sec.setdefault("candidates", [])
+    if not any(item.get("id") == candidate["id"] for item in candidates):
+        candidates.insert(0, candidate)
+    sec["chosenId"] = candidate["id"]
+    sec.pop("error", None)
+    return await _save_illustrations(session, project_id, illustrations)
+
+
+@router.put("/projects/{project_id}/illustrate/{section_id}/caption")
+async def update_illustration_caption(
+    project_id: str,
+    section_id: str,
+    body: CaptionRequest,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """修改某张候选配图的图注（描述）。"""
+    _, arts = await _load(session, project_id)
+    illustrations = arts.get("illustrations")
+    if not isinstance(illustrations, dict):
+        raise NotFoundError("章节不存在")
+    illustrations = copy.deepcopy(illustrations)
+    sections = illustrations.get("sections") or []
+    sec = next((s for s in sections if s.get("sectionId") == section_id), None)
+    if sec is None:
+        raise NotFoundError("章节不存在")
+    candidate = next(
+        (c for c in sec.get("candidates") or [] if c.get("id") == body.candidateId), None
+    )
+    if candidate is None:
+        raise NotFoundError("配图不存在")
+    candidate["caption"] = body.caption.strip()[:200]
+    return await _save_illustrations(session, project_id, illustrations)
+
+
 async def _save_illustrations(
     session: AsyncSession, project_id: str, illustrations: dict[str, Any]
 ) -> dict[str, Any]:
@@ -401,8 +512,22 @@ async def export_html(project_id: str, session: AsyncSession = Depends(get_sessi
     layout = arts.get("layout")
     if not layout:
         raise BadRequestError("请先排版")
+    article = arts.get("article")
+    if isinstance(article, dict):
+        theme_key = layout.get("theme") or "clean"
+        options = {**(layout.get("options") or {}), "theme": theme_key}
+        body = render_wechat_html(
+            article,
+            arts.get("illustrations"),
+            arts.get("research"),
+            arts.get("cover"),
+            options,
+        )
+        html = wrap_wechat_html(body, article.get("title"), theme_key)
+    else:
+        html = layout.get("html") or ""
     return Response(
-        content=layout.get("html") or "",
+        content=_inline_local_assets_html(html),
         media_type="text/html; charset=utf-8",
         headers={
             "Content-Disposition": (
@@ -421,7 +546,7 @@ async def export_markdown(
     if not layout:
         raise BadRequestError("请先排版")
     return Response(
-        content=layout.get("markdown") or "",
+        content=_inline_local_assets_markdown(layout.get("markdown") or ""),
         media_type="text/markdown; charset=utf-8",
         headers={
             "Content-Disposition": (

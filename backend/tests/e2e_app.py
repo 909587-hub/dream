@@ -69,18 +69,12 @@ _write_assets()
 
 
 async def fake_preview_brief(topic: str, notes: str) -> dict[str, str]:
-    """「分析创作方向」也要调模型，E2E 里给一份确定性的创作方向。"""
+    """「分析搜集方向」也要调模型，E2E 里给一份确定性的搜集方向。"""
     await asyncio.sleep(0.1)
     return {
-        "genre": "公众号文章",
         "theme": f"{topic}：价格战背后的算力成本账",
-        "hook": "从最近一轮推理算力降价说起",
         "question": "这一轮降价，降掉的到底是哪部分成本",
-        "thesis": "价格战比的是每 token 的综合成本，不是芯片单价",
-        "audience": "泛科技读者",
-        "counter": "也有人认为租赁价格会继续下行",
-        "avoid": "堆砌参数对比",
-        "takeaway": notes or "看懂算力成本由哪几块构成",
+        "avoid": notes or "堆砌参数对比",
     }
 
 
@@ -352,7 +346,7 @@ async def fake_cover(
     options = options or {}
     count = min(max(int(options.get("count") or 2), 1), 4)
     style = str(options.get("style") or "editorial")
-    size = str(options.get("size") or "2048x1152")
+    size = str(options.get("size") or "1880x800")
     await report(on_progress, {"stage": "brief", "message": "正在读正文、提炼封面创意…"})
     await asyncio.sleep(0.2)
 

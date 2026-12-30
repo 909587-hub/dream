@@ -116,6 +116,7 @@ def search_call(
     limit: int,
     intent: str,
     note: str = "",
+    key: str = "search",
 ) -> dict[str, Any]:
     try:
         cfg = get_config()
@@ -126,7 +127,7 @@ def search_call(
     except Exception:  # noqa: BLE001
         chain = []
     return {
-        "key": "search",
+        "key": key,
         "label": label,
         "kind": "search",
         "chain": chain,

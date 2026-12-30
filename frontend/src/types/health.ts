@@ -34,5 +34,8 @@ export interface HealthResponse {
   search: SearchStatus[]
   themes: CatalogItem[]
   coverStyles: CatalogItem[]
+  coverFonts: CatalogItem[]
+  coverTextThemes?: CatalogItem[]
+  articleTypes?: CatalogItem[]
   imagePolicy: ImagePolicy
 }

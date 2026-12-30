@@ -45,13 +45,15 @@ NOISE_TAGS = (
 )
 TEXT_BLOCK_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "li", "pre")
 
+# 只在“边界”上匹配垃圾词：整词 logo / icon 命中，但 moblogo 这类路径段不误伤
 JUNK_RE = re.compile(
-    r"(sprite|logo|icon|favicon|avatar|placeholder|blank|spacer|pixel|tracking|"
-    r"advert|banner|qrcode|watermark|emoji|button)",
+    r"(?<![a-z0-9])(sprite|logo|icon|favicon|avatar|placeholder|blank|spacer|pixel|"
+    r"tracking|advert|banner|qrcode|watermark|emoji|button)(?![a-z0-9])",
     re.IGNORECASE,
 )
 THUMB_RE = re.compile(r"[_-](\d{1,3})x(\d{1,3})\.", re.IGNORECASE)
 SVG_RE = re.compile(r"\.svg(?:[?#]|$)", re.IGNORECASE)
+IMG_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|bmp|avif)(?:[?#]|$)", re.IGNORECASE)
 
 
 class ScrapeBlocked(Exception):
@@ -181,17 +183,146 @@ def _attr_str(value: Any) -> str:
     return str(value) if value is not None else ""
 
 
+LAZY_ATTRS = (
+    "data-src",
+    "data-original",
+    "data-lazy-src",
+    "data-actualsrc",
+    "data-original-src",
+    "data-url",
+)
+SKIP_SRC_RE = re.compile(r"^(data:|javascript:|about:|#)", re.IGNORECASE)
+
+
+def _pick_img_src(tag: Tag) -> str:
+    """优先取懒加载的真实大图，其次取 srcset 最大图，最后回退到 src。"""
+    for attr in ("srcset", "data-srcset"):
+        picked = first_from_srcset(_attr_str(tag.get(attr)))
+        if picked and not SKIP_SRC_RE.match(picked.strip()):
+            return picked
+    for attr in LAZY_ATTRS:
+        value = _attr_str(tag.get(attr)).strip()
+        if value and not SKIP_SRC_RE.match(value):
+            return value
+    src = _attr_str(tag.get("src")).strip()
+    if src and not SKIP_SRC_RE.match(src):
+        return src
+    # 占位图（src 为 data: 空图）把真实图片地址放在 alt / title 里
+    for attr in ("alt", "title"):
+        value = _attr_str(tag.get(attr)).strip()
+        if value and IMG_EXT_RE.search(value) and re.match(
+            r"^(?:https?:)?//", value, re.IGNORECASE
+        ):
+            return value
+    return ""
+
+
+def _is_tiny_img_tag(tag: Tag) -> bool:
+    for attr in ("width", "height"):
+        raw = _attr_str(tag.get(attr)).strip().lower().removesuffix("px")
+        if raw.isdigit() and int(raw) < 100:
+            return True
+    return False
+
+
+def _in_page_chrome(tag: Tag) -> bool:
+    for parent in tag.parents:
+        if isinstance(parent, Tag) and parent.name in ("header", "nav", "footer", "aside"):
+            return True
+    return False
+
+
 def _img_srcs(container: Tag | BeautifulSoup) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for tag in container.find_all("img"):
-        src = (
-            _attr_str(tag.get("src"))
-            or _attr_str(tag.get("data-src"))
-            or _attr_str(tag.get("data-original"))
-            or first_from_srcset(_attr_str(tag.get("srcset")))
-        )
+        if _in_page_chrome(tag) or _is_tiny_img_tag(tag):
+            continue
+        src = _pick_img_src(tag)
         if src:
             out.append((src, _attr_str(tag.get("alt"))))
+    for source in container.find_all("source"):
+        if _in_page_chrome(source):
+            continue
+        src = first_from_srcset(
+            _attr_str(source.get("srcset")) or _attr_str(source.get("data-srcset"))
+        )
+        if src and not SKIP_SRC_RE.match(src.strip()):
+            out.append((src, ""))
+    return out
+
+
+# 懒加载图片常挂在非 <img> 容器上（div / a / span 的 data-original 等）
+CONTAINER_LAZY_ATTRS = (
+    "data-src",
+    "data-original",
+    "data-lazy-src",
+    "data-actualsrc",
+    "data-original-src",
+    "data-bg",
+    "data-background",
+    "data-background-image",
+)
+BG_URL_RE = re.compile(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", re.IGNORECASE)
+
+
+def _style_bg_urls(style: str) -> list[str]:
+    if "url(" not in (style or "").lower():
+        return []
+    return [
+        m.group(1).strip()
+        for m in BG_URL_RE.finditer(style)
+        if m.group(1).strip() and not m.group(1).strip().startswith("data:")
+    ]
+
+
+def _container_img_srcs(container: Tag | BeautifulSoup) -> list[tuple[str, str]]:
+    """非 <img> 元素上的懒加载图与 CSS 背景图。
+
+    只收带图片扩展名的地址，避免把 data-url 里的文章链接当成图片；按文档顺序输出。
+    """
+    out: list[tuple[str, str]] = []
+
+    def is_candidate(tag: Tag) -> bool:
+        return bool(tag.get("style")) or any(tag.get(attr) for attr in CONTAINER_LAZY_ATTRS)
+
+    for tag in container.find_all(is_candidate):
+        if not isinstance(tag, Tag) or tag.name in ("img", "source", "script", "style"):
+            continue
+        if _in_page_chrome(tag) or _is_tiny_img_tag(tag):
+            continue
+        alt = _attr_str(tag.get("alt"))
+        for attr in CONTAINER_LAZY_ATTRS:
+            value = _attr_str(tag.get(attr)).strip()
+            if not value or SKIP_SRC_RE.match(value):
+                continue
+            if IMG_EXT_RE.search(value):
+                out.append((value, alt))
+                break
+        for value in _style_bg_urls(_attr_str(tag.get("style"))):
+            if IMG_EXT_RE.search(value):
+                out.append((value, ""))
+    return out
+
+
+# 正文图常内嵌在 <script> 里的 JSON（编辑器数据、服务端渲染状态），HTML 里没有 <img>
+SCRIPT_IMG_RE = re.compile(
+    r"(?:https?:)?//[^\s\"'<>()\\]+?\.(?:jpe?g|png|webp|gif|bmp|avif)(?:\?[^\s\"'<>()\\]*)?",
+    re.IGNORECASE,
+)
+
+
+def _script_img_srcs(container: Tag | BeautifulSoup) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for script in container.find_all("script"):
+        if not isinstance(script, Tag) or script.get("src"):
+            continue
+        text = script.string or script.get_text() or ""
+        if not text or not IMG_EXT_RE.search(text):
+            continue
+        # JSON 里转义的斜杠还原后再匹配
+        text = text.replace("\\/", "/")
+        for m in SCRIPT_IMG_RE.finditer(text):
+            out.append((m.group(0), ""))
     return out
 
 
@@ -229,12 +360,18 @@ def absolutize(src: str, base: str) -> str:
 def looks_like_content_image(url: str) -> bool:
     if not re.match(r"^https?:", url, re.IGNORECASE):
         return False
-    if JUNK_RE.search(url):
+    try:
+        path = urlsplit(url).path or ""
+    except ValueError:
         return False
+    # 按路径段匹配垃圾词，避免整条 URL 误伤（如 /moblogo/ 路径段）
+    for segment in path.split("/"):
+        if segment and JUNK_RE.search(segment):
+            return False
     if SVG_RE.search(url):
         return False
     # 形如 _60x60. / -100x100. 的缩略图
-    return not THUMB_RE.search(url)
+    return not THUMB_RE.search(path)
 
 
 def host_of(url: str) -> str:
@@ -316,6 +453,14 @@ def parse_images(html: str, final_url: str, *, limit: int = 8) -> list[dict[str,
     # 3) 正文里的普通 <img>
     for src, alt in _img_srcs(soup):
         add(src, decode_entities(alt))
+
+    # 4) 非 <img> 容器上的懒加载图与 CSS 背景图
+    for src, alt in _container_img_srcs(soup):
+        add(src, decode_entities(alt))
+
+    # 5) <script> 内嵌 JSON 里的正文图
+    for src, alt in _script_img_srcs(soup):
+        add(src, "")
 
     return list(found.values())[:limit]
 
@@ -496,11 +641,13 @@ def image_size(buf: bytes) -> dict[str, int] | None:
     return None
 
 
-async def _download_image(image_url: str, *, min_width: int) -> dict[str, Any]:
+async def _download_once(
+    image_url: str, *, min_width: int, referer: str
+) -> dict[str, Any]:
     try:
         status, headers, buf, final_url = await _bounded_get(
             image_url,
-            headers={"Referer": origin_of(image_url)},
+            headers={"Referer": referer or origin_of(image_url)},
             timeout=20.0,
             max_bytes=MAX_IMAGE_BYTES,
         )
@@ -533,9 +680,39 @@ async def _download_image(image_url: str, *, min_width: int) -> dict[str, Any]:
     }
 
 
-async def probe_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]:
+def _strip_query(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    if not parts.query:
+        return ""
+    return parts._replace(query="", fragment="").geturl()
+
+
+async def _download_image(
+    image_url: str, *, min_width: int, referer: str = ""
+) -> dict[str, Any]:
+    res = await _download_once(image_url, min_width=min_width, referer=referer)
+    if res.get("ok"):
+        return res
+    reason = str(res.get("reason") or "")
+    # 缩略图参数（如 ?imageMogr2/thumbnail/...、?w=170）导致过小/过窄时，
+    # 去掉查询串再试一次，多数 CDN 会返回原图。
+    if reason.startswith(("文件过小", "宽度仅")):
+        bare = _strip_query(image_url)
+        if bare:
+            retry = await _download_once(bare, min_width=min_width, referer=referer)
+            if retry.get("ok"):
+                return retry
+    return res
+
+
+async def probe_image(
+    image_url: str, *, min_width: int = 600, referer: str = ""
+) -> dict[str, Any]:
     """校验图片可访问且够大，顺带拿到真实体积。"""
-    res = await _download_image(image_url, min_width=min_width)
+    res = await _download_image(image_url, min_width=min_width, referer=referer)
     if not res.get("ok"):
         return res
     dim = {key: res[key] for key in ("width", "height") if key in res}
@@ -547,9 +724,11 @@ async def probe_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]
     }
 
 
-async def fetch_image(image_url: str, *, min_width: int = 600) -> dict[str, Any]:
+async def fetch_image(
+    image_url: str, *, min_width: int = 600, referer: str = ""
+) -> dict[str, Any]:
     """校验并下载图片，成功时返回原始字节供落盘保存。"""
-    res = await _download_image(image_url, min_width=min_width)
+    res = await _download_image(image_url, min_width=min_width, referer=referer)
     if res.get("ok"):
         res["imageUrl"] = image_url
     return res

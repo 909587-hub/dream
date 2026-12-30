@@ -9,14 +9,9 @@ from fastapi.testclient import TestClient
 from tests.conftest import create_project, wait_job
 
 BRIEF = {
-    "genre": "事件解读",
     "theme": "AI 芯片",
-    "hook": "从财报切入",
     "question": "价格战怎么打起来的",
-    "thesis": "成本结构决定降价空间",
-    "audience": "公众号读者",
     "avoid": "写成股评",
-    "takeaway": "看懂算力成本",
 }
 
 RESEARCH = {"topic": "AI 芯片", "sources": [], "digest": None, "degraded": True, "note": ""}
@@ -61,7 +56,7 @@ def test_successful_job_saves_full_skill_snapshot(client: TestClient, register: 
     assert run["skill"] == "research"
     assert run["status"] == "succeeded"
     assert run["artifactVersion"] == 1
-    assert run["skillVersion"] == "1.3.0"
+    assert run["skillVersion"] == "1.4.0"
     assert run["error"] is None
     assert run["startedAt"] and run["finishedAt"]
     assert run["params"]["brief"]["theme"] == "AI 芯片"
@@ -69,8 +64,8 @@ def test_successful_job_saves_full_skill_snapshot(client: TestClient, register: 
     snapshot = run["snapshot"]
     assert snapshot["skill"]["key"] == "research"
     assert snapshot["ready"] is True
-    assert [c["key"] for c in snapshot["calls"]] == ["angles", "search", "digest"]
-    assert "已确认的创作方向" in snapshot["calls"][0]["prompt"]
+    assert [c["key"] for c in snapshot["calls"]] == ["angles", "search", "image_search", "digest"]
+    assert "已确认的搜集方向" in snapshot["calls"][0]["prompt"]
     assert "AI 芯片" in snapshot["calls"][0]["prompt"]
     assert snapshot["calls"][0]["provider"] and snapshot["calls"][0]["model"]
     assert "api_key" not in str(snapshot).lower() and "apikey" not in str(snapshot).lower()

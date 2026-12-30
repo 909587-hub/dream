@@ -93,6 +93,31 @@ export function chooseIllustration(
   )
 }
 
+export function pickIllustrationImage(
+  id: string,
+  sectionId: string,
+  imageUrl: string,
+): Promise<{ project: Project }> {
+  return apiSend<{ project: Project }>(
+    `/projects/${encodeURIComponent(id)}/illustrate/${encodeURIComponent(sectionId)}/gallery`,
+    'PUT',
+    { imageUrl },
+  )
+}
+
+export function updateIllustrationCaption(
+  id: string,
+  sectionId: string,
+  candidateId: string,
+  caption: string,
+): Promise<{ project: Project }> {
+  return apiSend<{ project: Project }>(
+    `/projects/${encodeURIComponent(id)}/illustrate/${encodeURIComponent(sectionId)}/caption`,
+    'PUT',
+    { candidateId, caption },
+  )
+}
+
 export function chooseCover(id: string, variantId: string | null): Promise<{ project: Project }> {
   return apiSend<{ project: Project }>(
     `/projects/${encodeURIComponent(id)}/cover/choose`,

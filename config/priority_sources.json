@@ -1,0 +1,724 @@
+{
+  "description": "基础信源：权威媒体、科技/机器人/半导体/AI 公司官方博客与公告、创始人与高管社交账号、X 平台日常更新。选题推荐优先采用，资料搜集优先覆盖。",
+  "sources": [
+    {
+      "id": "reuters",
+      "name": "路透社",
+      "kind": "media",
+      "domains": ["reuters.com"],
+      "aliases": ["Reuters", "路透"],
+      "topics": ["科技", "AI", "半导体", "机器人", "汽车", "互联网"],
+      "weight": 1.2
+    },
+    {
+      "id": "bloomberg",
+      "name": "彭博",
+      "kind": "media",
+      "domains": ["bloomberg.com"],
+      "aliases": ["Bloomberg", "彭博社"],
+      "topics": ["科技", "AI", "半导体", "机器人", "汽车", "互联网"],
+      "weight": 1.2
+    },
+    {
+      "id": "the-information",
+      "name": "The Information",
+      "kind": "media",
+      "domains": ["theinformation.com"],
+      "aliases": ["TheInformation"],
+      "topics": ["科技", "AI", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "techcrunch",
+      "name": "TechCrunch",
+      "kind": "media",
+      "domains": ["techcrunch.com"],
+      "aliases": [],
+      "topics": ["科技", "AI", "互联网", "硬件"],
+      "weight": 1.0
+    },
+    {
+      "id": "the-verge",
+      "name": "The Verge",
+      "kind": "media",
+      "domains": ["theverge.com"],
+      "aliases": [],
+      "topics": ["科技", "AI", "硬件", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "wired",
+      "name": "Wired",
+      "kind": "media",
+      "domains": ["wired.com"],
+      "aliases": ["连线"],
+      "topics": ["科技", "AI", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "ars-technica",
+      "name": "Ars Technica",
+      "kind": "media",
+      "domains": ["arstechnica.com"],
+      "aliases": [],
+      "topics": ["科技", "AI", "半导体", "硬件"],
+      "weight": 1.0
+    },
+    {
+      "id": "cnbc",
+      "name": "CNBC",
+      "kind": "media",
+      "domains": ["cnbc.com"],
+      "aliases": [],
+      "topics": ["科技", "AI", "半导体", "汽车", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "nikkei-asia",
+      "name": "日经亚洲",
+      "kind": "media",
+      "domains": ["asia.nikkei.com", "nikkei.com"],
+      "aliases": ["Nikkei Asia", "日经"],
+      "topics": ["科技", "半导体", "汽车", "机器人", "AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "36kr",
+      "name": "36氪",
+      "kind": "media",
+      "domains": ["36kr.com"],
+      "aliases": ["36Kr"],
+      "topics": ["科技", "AI", "互联网", "机器人", "半导体"],
+      "weight": 1.0
+    },
+    {
+      "id": "jiqizhixin",
+      "name": "机器之心",
+      "kind": "media",
+      "domains": ["jiqizhixin.com"],
+      "aliases": ["机器之心Pro"],
+      "topics": ["AI", "机器人", "科技"],
+      "weight": 1.1
+    },
+    {
+      "id": "qbitai",
+      "name": "量子位",
+      "kind": "media",
+      "domains": ["qbitai.com"],
+      "aliases": ["QbitAI"],
+      "topics": ["AI", "机器人", "科技"],
+      "weight": 1.1
+    },
+    {
+      "id": "latepost",
+      "name": "晚点LatePost",
+      "kind": "media",
+      "domains": ["latepost.com"],
+      "aliases": ["晚点", "LatePost"],
+      "topics": ["科技", "AI", "互联网", "汽车", "半导体"],
+      "weight": 1.0
+    },
+    {
+      "id": "zhidx",
+      "name": "智东西",
+      "kind": "media",
+      "domains": ["zhidx.com"],
+      "aliases": [],
+      "topics": ["AI", "机器人", "半导体", "科技", "汽车"],
+      "weight": 1.0
+    },
+    {
+      "id": "elecfans",
+      "name": "电子发烧友",
+      "kind": "media",
+      "domains": ["elecfans.com"],
+      "aliases": [],
+      "topics": ["半导体", "硬件", "机器人", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "cls",
+      "name": "财联社",
+      "kind": "media",
+      "domains": ["cls.cn"],
+      "aliases": ["财联社电报"],
+      "topics": ["科技", "半导体", "汽车", "AI", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "yicai",
+      "name": "第一财经",
+      "kind": "media",
+      "domains": ["yicai.com"],
+      "aliases": ["一财"],
+      "topics": ["科技", "半导体", "汽车", "AI", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "caixin",
+      "name": "财新",
+      "kind": "media",
+      "domains": ["caixin.com"],
+      "aliases": ["财新网"],
+      "topics": ["科技", "半导体", "汽车", "AI", "互联网"],
+      "weight": 1.0
+    },
+    {
+      "id": "jiemian",
+      "name": "界面新闻",
+      "kind": "media",
+      "domains": ["jiemian.com"],
+      "aliases": ["界面"],
+      "topics": ["科技", "半导体", "汽车", "AI", "互联网"],
+      "weight": 0.9
+    },
+    {
+      "id": "huxiu",
+      "name": "虎嗅",
+      "kind": "media",
+      "domains": ["huxiu.com"],
+      "aliases": ["虎嗅网"],
+      "topics": ["科技", "AI", "互联网", "汽车"],
+      "weight": 0.9
+    },
+    {
+      "id": "leiphone",
+      "name": "雷峰网",
+      "kind": "media",
+      "domains": ["leiphone.com"],
+      "aliases": ["雷锋网"],
+      "topics": ["科技", "AI", "机器人", "半导体"],
+      "weight": 0.9
+    },
+    {
+      "id": "tesla",
+      "name": "特斯拉",
+      "kind": "company",
+      "domains": ["tesla.com"],
+      "handles": ["@Tesla"],
+      "aliases": ["Tesla", "马斯克", "Musk"],
+      "topics": ["汽车", "机器人", "AI"],
+      "weight": 1.2
+    },
+    {
+      "id": "nvidia",
+      "name": "英伟达",
+      "kind": "company",
+      "domains": ["nvidia.com", "blogs.nvidia.com", "nvidianews.nvidia.com"],
+      "handles": ["@nvidia"],
+      "aliases": ["NVIDIA", "Nvidia", "黄仁勋", "Jensen Huang"],
+      "topics": ["AI", "半导体", "硬件", "机器人"],
+      "weight": 1.3
+    },
+    {
+      "id": "google",
+      "name": "谷歌",
+      "kind": "company",
+      "domains": ["google.com", "blog.google", "deepmind.google", "research.google", "developers.googleblog.com"],
+      "handles": ["@Google", "@GoogleDeepMind", "@GoogleAI"],
+      "aliases": ["Google", "Alphabet", "DeepMind", "谷歌大脑"],
+      "topics": ["AI", "机器人", "互联网", "硬件"],
+      "weight": 1.3
+    },
+    {
+      "id": "meta",
+      "name": "Meta",
+      "kind": "company",
+      "domains": ["meta.com", "about.fb.com", "ai.meta.com", "engineering.fb.com"],
+      "handles": ["@Meta", "@AIatMeta"],
+      "aliases": ["Facebook", "脸书", "扎克伯格", "Zuckerberg"],
+      "topics": ["AI", "互联网", "硬件", "机器人"],
+      "weight": 1.2
+    },
+    {
+      "id": "amd",
+      "name": "AMD",
+      "kind": "company",
+      "domains": ["amd.com"],
+      "handles": ["@AMD"],
+      "aliases": ["超威", "苏姿丰", "Lisa Su"],
+      "topics": ["半导体", "AI", "硬件"],
+      "weight": 1.2
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "kind": "company",
+      "domains": ["deepseek.com", "api-docs.deepseek.com"],
+      "handles": ["@deepseek_ai"],
+      "aliases": ["深度求索", "梁文锋"],
+      "topics": ["AI"],
+      "weight": 1.3
+    },
+    {
+      "id": "unitree",
+      "name": "宇树科技",
+      "kind": "company",
+      "domains": ["unitree.com", "unitree.cn"],
+      "handles": ["@UnitreeRobotics"],
+      "aliases": ["宇树", "Unitree", "王兴兴"],
+      "topics": ["机器人", "AI", "硬件"],
+      "weight": 1.3
+    },
+    {
+      "id": "cxmt",
+      "name": "长鑫存储",
+      "kind": "company",
+      "domains": ["cxmt.com"],
+      "handles": [],
+      "aliases": ["长鑫", "CXMT"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.3
+    },
+    {
+      "id": "ymtc",
+      "name": "长江存储",
+      "kind": "company",
+      "domains": ["ymtc.com"],
+      "handles": [],
+      "aliases": ["YMTC", "长存"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.1
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "kind": "company",
+      "domains": ["openai.com"],
+      "handles": ["@OpenAI"],
+      "aliases": ["ChatGPT", "奥特曼", "Sam Altman"],
+      "topics": ["AI"],
+      "weight": 1.2
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "kind": "company",
+      "domains": ["anthropic.com"],
+      "handles": ["@AnthropicAI"],
+      "aliases": ["Claude"],
+      "topics": ["AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "xai",
+      "name": "xAI",
+      "kind": "company",
+      "domains": ["x.ai"],
+      "handles": ["@xai"],
+      "aliases": ["Grok"],
+      "topics": ["AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "microsoft",
+      "name": "微软",
+      "kind": "company",
+      "domains": ["microsoft.com", "blogs.microsoft.com", "news.microsoft.com"],
+      "handles": ["@Microsoft"],
+      "aliases": ["Microsoft", "纳德拉", "Satya Nadella"],
+      "topics": ["AI", "互联网", "硬件"],
+      "weight": 1.1
+    },
+    {
+      "id": "apple",
+      "name": "苹果",
+      "kind": "company",
+      "domains": ["apple.com", "apple.com/newsroom"],
+      "handles": ["@Apple"],
+      "aliases": ["Apple"],
+      "topics": ["硬件", "科技", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "qualcomm",
+      "name": "高通",
+      "kind": "company",
+      "domains": ["qualcomm.com"],
+      "handles": ["@Qualcomm"],
+      "aliases": ["Qualcomm"],
+      "topics": ["半导体", "硬件", "AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "arm",
+      "name": "Arm",
+      "kind": "company",
+      "domains": ["arm.com"],
+      "handles": ["@Arm"],
+      "aliases": ["安谋"],
+      "topics": ["半导体", "硬件", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "tsmc",
+      "name": "台积电",
+      "kind": "company",
+      "domains": ["tsmc.com"],
+      "handles": ["@TSMC"],
+      "aliases": ["TSMC"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.2
+    },
+    {
+      "id": "asml",
+      "name": "ASML",
+      "kind": "company",
+      "domains": ["asml.com"],
+      "handles": ["@ASML"],
+      "aliases": ["阿斯麦"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.1
+    },
+    {
+      "id": "intel",
+      "name": "英特尔",
+      "kind": "company",
+      "domains": ["intel.com", "newsroom.intel.com"],
+      "handles": ["@Intel"],
+      "aliases": ["Intel"],
+      "topics": ["半导体", "硬件", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "samsung",
+      "name": "三星",
+      "kind": "company",
+      "domains": ["samsung.com", "news.samsung.com"],
+      "handles": ["@Samsung"],
+      "aliases": ["Samsung", "三星电子"],
+      "topics": ["半导体", "硬件", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "sk-hynix",
+      "name": "SK海力士",
+      "kind": "company",
+      "domains": ["skhynix.com"],
+      "handles": ["@SK_hynix"],
+      "aliases": ["SK Hynix", "海力士"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.1
+    },
+    {
+      "id": "micron",
+      "name": "美光",
+      "kind": "company",
+      "domains": ["micron.com"],
+      "handles": ["@MicronTech"],
+      "aliases": ["Micron"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.0
+    },
+    {
+      "id": "ibm",
+      "name": "IBM",
+      "kind": "company",
+      "domains": ["ibm.com", "research.ibm.com"],
+      "handles": ["@IBM"],
+      "aliases": [],
+      "topics": ["AI", "半导体", "互联网"],
+      "weight": 0.9
+    },
+    {
+      "id": "boston-dynamics",
+      "name": "波士顿动力",
+      "kind": "company",
+      "domains": ["bostondynamics.com"],
+      "handles": ["@BostonDynamics"],
+      "aliases": ["Boston Dynamics"],
+      "topics": ["机器人", "AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "figure",
+      "name": "Figure AI",
+      "kind": "company",
+      "domains": ["figure.ai"],
+      "handles": ["@Figure_robot"],
+      "aliases": ["Figure", "Figure机器人"],
+      "topics": ["机器人", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "huawei",
+      "name": "华为",
+      "kind": "company",
+      "domains": ["huawei.com"],
+      "handles": ["@Huawei"],
+      "aliases": ["Huawei", "余承东"],
+      "topics": ["科技", "半导体", "AI", "硬件", "汽车"],
+      "weight": 1.1
+    },
+    {
+      "id": "xiaomi",
+      "name": "小米",
+      "kind": "company",
+      "domains": ["mi.com", "xiaomi.com"],
+      "handles": ["@Xiaomi"],
+      "aliases": ["Xiaomi", "雷军"],
+      "topics": ["科技", "硬件", "汽车", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "byd",
+      "name": "比亚迪",
+      "kind": "company",
+      "domains": ["byd.com", "bydglobal.com"],
+      "handles": ["@BYDCompany"],
+      "aliases": ["BYD"],
+      "topics": ["汽车", "科技", "机器人"],
+      "weight": 1.0
+    },
+    {
+      "id": "xpeng",
+      "name": "小鹏汽车",
+      "kind": "company",
+      "domains": ["xpeng.com", "heyxpeng.com"],
+      "handles": ["@XPengMotors"],
+      "aliases": ["XPeng", "小鹏"],
+      "topics": ["汽车", "AI", "机器人"],
+      "weight": 1.0
+    },
+    {
+      "id": "alibaba",
+      "name": "阿里巴巴",
+      "kind": "company",
+      "domains": ["alibabagroup.com", "qwenlm.github.io", "alibabacloud.com"],
+      "handles": ["@AlibabaGroup", "@Alibaba_Qwen"],
+      "aliases": ["Alibaba", "阿里", "通义", "Qwen"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 1.0
+    },
+    {
+      "id": "tencent",
+      "name": "腾讯",
+      "kind": "company",
+      "domains": ["tencent.com"],
+      "handles": ["@TencentGlobal"],
+      "aliases": ["Tencent", "混元"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "baidu",
+      "name": "百度",
+      "kind": "company",
+      "domains": ["baidu.com"],
+      "handles": ["@Baidu_Inc"],
+      "aliases": ["Baidu", "文心"],
+      "topics": ["AI", "互联网", "汽车"],
+      "weight": 0.9
+    },
+    {
+      "id": "bytedance",
+      "name": "字节跳动",
+      "kind": "company",
+      "domains": ["bytedance.com"],
+      "handles": ["@ByteDance"],
+      "aliases": ["ByteDance", "豆包", "Seed"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 1.0
+    },
+    {
+      "id": "smic",
+      "name": "中芯国际",
+      "kind": "company",
+      "domains": ["smics.com"],
+      "handles": [],
+      "aliases": ["SMIC"],
+      "topics": ["半导体", "硬件"],
+      "weight": 1.1
+    },
+    {
+      "id": "cambricon",
+      "name": "寒武纪",
+      "kind": "company",
+      "domains": ["cambricon.com"],
+      "handles": [],
+      "aliases": ["Cambricon"],
+      "topics": ["半导体", "AI", "硬件"],
+      "weight": 1.0
+    },
+    {
+      "id": "moore-threads",
+      "name": "摩尔线程",
+      "kind": "company",
+      "domains": ["moorethreads.com"],
+      "handles": [],
+      "aliases": ["Moore Threads"],
+      "topics": ["半导体", "AI", "硬件"],
+      "weight": 0.9
+    },
+    {
+      "id": "horizon-robotics",
+      "name": "地平线",
+      "kind": "company",
+      "domains": ["horizon.auto", "horizonrobotics.com"],
+      "handles": [],
+      "aliases": ["Horizon Robotics", "地平线机器人"],
+      "topics": ["半导体", "AI", "汽车", "机器人"],
+      "weight": 1.0
+    },
+    {
+      "id": "agibot",
+      "name": "智元机器人",
+      "kind": "company",
+      "domains": ["agibot.com"],
+      "handles": ["@AgiBot_"],
+      "aliases": ["AgiBot", "智元"],
+      "topics": ["机器人", "AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "ubtech",
+      "name": "优必选",
+      "kind": "company",
+      "domains": ["ubtrobot.com"],
+      "handles": [],
+      "aliases": ["UBTech"],
+      "topics": ["机器人", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "sensetime",
+      "name": "商汤",
+      "kind": "company",
+      "domains": ["sensetime.com"],
+      "handles": [],
+      "aliases": ["SenseTime"],
+      "topics": ["AI", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "elon-musk",
+      "name": "马斯克",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@elonmusk"],
+      "aliases": ["Elon Musk", "Musk"],
+      "topics": ["汽车", "机器人", "AI", "科技"],
+      "weight": 1.2
+    },
+    {
+      "id": "sam-altman",
+      "name": "Sam Altman",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@sama"],
+      "aliases": ["山姆·奥特曼", "奥特曼"],
+      "topics": ["AI"],
+      "weight": 1.1
+    },
+    {
+      "id": "demis-hassabis",
+      "name": "Demis Hassabis",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@demishassabis"],
+      "aliases": ["哈萨比斯"],
+      "topics": ["AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "yann-lecun",
+      "name": "Yann LeCun",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@ylecun"],
+      "aliases": ["杨立昆"],
+      "topics": ["AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "andrej-karpathy",
+      "name": "Andrej Karpathy",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@karpathy"],
+      "aliases": ["卡帕西"],
+      "topics": ["AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "jim-fan",
+      "name": "Jim Fan",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@DrJimFan"],
+      "aliases": [],
+      "topics": ["AI", "机器人"],
+      "weight": 1.0
+    },
+    {
+      "id": "fei-fei-li",
+      "name": "李飞飞",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@drfeifei"],
+      "aliases": ["Fei-Fei Li"],
+      "topics": ["AI", "机器人"],
+      "weight": 1.0
+    },
+    {
+      "id": "andrew-ng",
+      "name": "吴恩达",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@AndrewYNg"],
+      "aliases": ["Andrew Ng"],
+      "topics": ["AI"],
+      "weight": 0.9
+    },
+    {
+      "id": "lisa-su",
+      "name": "苏姿丰",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@LisaSu"],
+      "aliases": ["Lisa Su"],
+      "topics": ["半导体", "AI"],
+      "weight": 1.0
+    },
+    {
+      "id": "sundar-pichai",
+      "name": "桑达尔·皮查伊",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@sundarpichai"],
+      "aliases": ["Sundar Pichai", "皮查伊"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "satya-nadella",
+      "name": "萨提亚·纳德拉",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@satyanadella"],
+      "aliases": ["Satya Nadella", "纳德拉"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "mark-zuckerberg",
+      "name": "马克·扎克伯格",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@finkd"],
+      "aliases": ["Mark Zuckerberg", "扎克伯格"],
+      "topics": ["AI", "互联网", "科技"],
+      "weight": 0.9
+    },
+    {
+      "id": "leijun",
+      "name": "雷军",
+      "kind": "social",
+      "domains": [],
+      "handles": ["@leijun"],
+      "aliases": ["Lei Jun"],
+      "topics": ["科技", "汽车", "硬件"],
+      "weight": 0.9
+    }
+  ]
+}

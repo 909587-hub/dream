@@ -120,3 +120,32 @@ def usable_source_indexes(research: dict[str, Any] | None) -> list[int]:
         and not source.get("placeholder")
         and (str(source.get("content") or "").strip() or str(source.get("snippet") or "").strip())
     ]
+
+def format_hard_info(digest: dict[str, Any] | None) -> str:
+    """把资料归纳出的硬信息清单和一手链接排成提示词里的可核查列表。"""
+    if not isinstance(digest, dict):
+        return ""
+    lines: list[str] = []
+    for fact in digest.get("hardFacts") or []:
+        if not isinstance(fact, dict) or not fact.get("point"):
+            continue
+        kind = str(fact.get("kind") or "硬信息").strip()
+        idx = fact.get("sourceIndex")
+        ref = f"（资料[{idx}]）" if type(idx) is int else ""
+        lines.append(f"- [{kind}] {fact['point']}{ref}")
+    links: list[str] = []
+    for link in digest.get("primaryLinks") or []:
+        if not isinstance(link, dict) or not link.get("url"):
+            continue
+        url = str(link["url"]).strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        label = str(link.get("label") or url).strip()
+        links.append(f"- {label}：{url}")
+    if links:
+        if lines:
+            lines.append("一手链接：")
+        else:
+            lines.append("一手链接（可用于核对和参考资料）：")
+        lines.extend(links)
+    return "\n".join(lines)

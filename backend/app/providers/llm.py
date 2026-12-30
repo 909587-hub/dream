@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
 import httpx
@@ -46,6 +46,7 @@ class Completion:
     text: str
     citations: list[dict[str, str]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    finish_reason: str = ""
 
 
 def _retryable(exc: BaseException) -> bool:
@@ -99,8 +100,11 @@ async def complete(
     prompt: str,
     images: list[str] | None = None,
     json_mode: bool = False,
+    max_tokens: int | None = None,
 ) -> Completion:
     r = resolve_role(role_name)
+    if max_tokens:
+        r = replace(r, max_output_tokens=max_tokens)
     if not r.api_key:
         raise LLMError(f'角色 "{role_name}"（{r.provider_name}）缺少 API Key')
     images = images or []
@@ -167,7 +171,10 @@ async def _chat_call(
     data = await _with_retry(lambda: _post_json(f"{r.base_url}/chat/completions", headers, body))
     choices = data.get("choices") or []
     message = (choices[0] or {}).get("message") or {} if choices else {}
-    return Completion(text=str(message.get("content") or ""), raw=data)
+    finish = str((choices[0] or {}).get("finish_reason") or "") if choices else ""
+    return Completion(
+        text=str(message.get("content") or ""), raw=data, finish_reason=finish
+    )
 
 
 # ---------- OpenAI 兼容 /responses（支持内置 web_search 工具） ----------
@@ -232,7 +239,7 @@ async def _anthropic_call(
         for c in data.get("content") or []
         if isinstance(c, dict) and c.get("type") == "text"
     )
-    return Completion(text=text, raw=data)
+    return Completion(text=text, raw=data, finish_reason=str(data.get("stop_reason") or ""))
 
 
 # ---------- JSON 解析与校验 ----------
@@ -244,8 +251,13 @@ async def complete_json(
     system: str | None = None,
     prompt: str,
     images: list[str] | None = None,
+    max_tokens: int | None = None,
 ) -> tuple[Any, Completion]:
-    comp = await complete(role_name, system=system, prompt=prompt, images=images, json_mode=True)
+    comp = await complete(
+        role_name, system=system, prompt=prompt, images=images, json_mode=True, max_tokens=max_tokens
+    )
+    if comp.finish_reason == "length" and not comp.text.strip():
+        raise LLMError("模型输出被截断（达到最大 token 限制），未返回内容")
     return parse_loose_json(comp.text), comp
 
 
