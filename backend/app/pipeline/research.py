@@ -29,6 +29,7 @@ MAX_IMAGE_QUERIES = 3
 IMAGE_SEARCH_LIMIT = 10
 DIGEST_CONTENT_CHARS = 1500
 DIGEST_TOTAL_CHARS = 24000
+DUPLICATE_MIN_CHARS = 80
 
 BRIEF_FIELDS = ("theme", "question", "avoid")
 
@@ -149,6 +150,7 @@ TRACKING_QUERY_KEYS = {
     "source",
     "ref",
     "referrer",
+    "usercode",
     "fbclid",
     "gclid",
     "yclid",
@@ -332,6 +334,37 @@ def apply_fetch_result(source: dict[str, Any], res: dict[str, Any]) -> None:
     else:
         source["contentStatus"] = "failed"
         source["contentError"] = str(res.get("reason") or "抓取失败")
+
+
+def _content_key(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+def _same_content(a: str, b: str) -> bool:
+    return a == b
+
+
+def dedupe_source_content(sources: list[dict[str, Any]]) -> None:
+    """不同 URL 抓到同一篇正文时只保留第一篇，其余清空正文并标记 duplicate。
+
+    常见于带来源参数（?userCode=、?from= 等）的镜像地址；清空后正文提示词不会重复使用同一篇资料。
+    """
+    seen: list[tuple[int, str]] = []
+    for idx, source in enumerate(sources):
+        if source.get("contentStatus") != "ok":
+            continue
+        key = _content_key(str(source.get("content") or ""))
+        if len(key) < DUPLICATE_MIN_CHARS:
+            continue
+        first = next((i for i, other in seen if _same_content(key, other)), None)
+        if first is None:
+            seen.append((idx, key))
+            continue
+        source["content"] = ""
+        source["contentStatus"] = "duplicate"
+        source["contentError"] = f"与第 {first + 1} 篇资料正文相同"
+        source.pop("contentLength", None)
+        source.pop("contentTruncated", None)
 
 
 async def _save_one_image(
@@ -1040,6 +1073,7 @@ async def run_research(
     fetched = await fetch_pages(sources)
     for source, res in zip(sources, fetched, strict=True):
         apply_fetch_result(source, res)
+    dedupe_source_content(sources)
     ok_pages = sum(1 for s in sources if s.get("contentStatus") == "ok")
 
     await report(

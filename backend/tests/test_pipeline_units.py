@@ -337,6 +337,20 @@ def test_usable_source_indexes_skips_placeholders_and_empty_sources() -> None:
     assert usable_source_indexes({}) == []
 
 
+def test_usable_source_indexes_skips_duplicate_pages() -> None:
+    sources = [
+        {"title": "原页", "content": "完整正文", "contentStatus": "ok"},
+        {
+            "title": "重复页",
+            "content": "",
+            "snippet": "检索摘要",
+            "contentStatus": "duplicate",
+            "contentError": "与第 1 篇资料正文相同",
+        },
+    ]
+    assert usable_source_indexes({"sources": sources}) == [0]
+
+
 def test_format_materials_gives_preferred_sources_more_room_but_keeps_all() -> None:
     sources = [
         {"title": "重点", "content": "甲" * 5000},

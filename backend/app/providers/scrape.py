@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -44,6 +44,126 @@ NOISE_TAGS = (
     "textarea",
 )
 TEXT_BLOCK_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "li", "pre")
+
+# class / id 里出现这些词的元素基本是页面外壳（推荐、分享、评论、页脚、反馈等），提取正文前整块删掉
+NOISE_ATTR_WORDS = frozenset(
+    {
+        "advert",
+        "advertisement",
+        "breadcrumb",
+        "breadcrumbs",
+        "comment",
+        "comments",
+        "copyright",
+        "cta",
+        "feedback",
+        "footer",
+        "menu",
+        "nav",
+        "newsletter",
+        "pagination",
+        "pager",
+        "promo",
+        "promotion",
+        "qrcode",
+        "recommend",
+        "recommended",
+        "recommendation",
+        "related",
+        "share",
+        "sidebar",
+        "social",
+        "subscribe",
+        "toolbar",
+    }
+)
+NOISE_ATTR_NAMES = frozenset({"sr-only", "visually-hidden", "screen-reader-text"})
+# 兜底提取时按这些块级标签断行；<td> 让代码块、许可协议表格一行一条
+BLOCK_SEPARATOR_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "caption",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "figcaption",
+        "figure",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "li",
+        "main",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+)
+
+# 整行都是页面 UI、版权/免责声明、编辑署名等固定内容
+BOILERPLATE_RE = re.compile(
+    r"(?:"
+    r"^(?:was this (?:page|article|post) helpful|did this (?:page|article) help|"
+    r"is this page helpful|did you find this (?:page|article) helpful)\??$|"
+    r"^documentation index\b|"
+    r"^use this file to discover all available pages|"
+    r"^(?:copy|copy page|copy link|copy code|edit this page|open in chatgpt|open in claude|"
+    r"report issue|print|share this (?:page|article|post)|table of contents|on this page|"
+    r"jump to (?:content|navigation)|skip to (?:content|main content|navigation))$|"
+    r"^(?:expand|collapse)(?: all)? file tree$|"
+    r"^latest commit$|"
+    r"^(?:back to top|回到顶部|返回顶部|end|左右滑动查看更多|滑动查看更多)$|"
+    r"^(?:copyright\b|©)|版权所有|icp备|公网安备|all rights reserved|"
+    r"免责声明|^声明\s*[:：]|^特别声明|不构成(?:任何)?(?:投资|买卖)建议|据此(?:操作|投资)|风险自担|"
+    r"^编辑\s*[:：]|^责编\s*[:：]|^校对\s*[:：]|^审核\s*[:：]|^监制\s*[:：]|"
+    r"广告声明|对外跳转链接|"
+    r"^客服(?:电话|热线|邮箱)?\s*[:：]|^联系电话\s*[:：]|^投稿邮箱\s*[:：]|^商务合作\s*[:：]|"
+    r"^邮箱\s*[:：]|^电话\s*[:：]|^地址\s*[:：]"
+    r")",
+    re.IGNORECASE,
+)
+# 社群/引流话术只拦短行，避免误删正文里提到公众号、小程序的句子
+COMMUNITY_RE = re.compile(
+    r"扫码|长按识别|二维码|微信群|qq群|交流群|加入社群|关注我们|关注公众号|点击关注|关注获取|"
+    r"关注\s*\+\s*星标|设为星标|星标我们|小红书|公众号\s*[:：]",
+    re.IGNORECASE,
+)
+# 相关阅读/推荐/导航标题：出现在文末或后面只剩短链接时，从这一行起整段截掉
+RELATED_HEADING_RE = re.compile(
+    r"^(?:"
+    r"相关(?:阅读|推荐|资讯|文章|链接|内容|新闻|报道|攻略|视频|问答|话题|平台|资源|专题)|"
+    r"延伸阅读|推荐阅读|热门推荐|热门文章|猜你喜欢|往期推荐|往期回顾|往期精选|更多精彩|"
+    r"精彩推荐|为你推荐|更多(?:文章|内容|资讯)|上一篇|下一篇|"
+    r"related(?:\s+(?:articles?|posts?|stories|links|reading|content|resources|news|topics))?|"
+    r"read (?:more|next)|more like this|you may also like|recommended(?: for you)?|see also|"
+    r"进一步阅读|keep reading|share this(?: article| post| page)?|"
+    r"参考(?:链接|资料|文献)|引用来源|.{0,16}附相关链接|"
+    r"model tree for|spaces using|collection including|paper for|datasets using"
+    r")(?:\s*[:：])?$",
+    re.IGNORECASE,
+)
+# 句末标点（可跟右引号/右括号）：有它的是正文段落，没有的短行更像导航或链接标题
+SENTENCE_END_RE = re.compile(r"[。！？!?…；;：:][”\"'』」）)]*\s*$")
+LINK_LINE_MAX_CHARS = 80
+COMMUNITY_LINE_MAX_CHARS = 40
 
 # 只在“边界”上匹配垃圾词：整词 logo / icon 命中，但 moblogo 这类路径段不误伤
 JUNK_RE = re.compile(
@@ -481,6 +601,153 @@ def _clean_line(text: str) -> str:
     return re.sub(r"[\s\u00a0]+", " ", text or "").strip()
 
 
+_CAMEL_WORD_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+")
+
+
+def _attr_words(value: Any) -> set[str]:
+    """把 class / id 拆成小写单词，兼容 news-related、relatedPosts、related_posts 等写法。"""
+    if isinstance(value, list):
+        value = " ".join(str(v) for v in value)
+    return {word.lower() for word in _CAMEL_WORD_RE.findall(str(value or ""))}
+
+
+def _is_noise_element(tag: Tag) -> bool:
+    classes = tag.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    names = [str(name).lower() for name in classes]
+    ident = str(tag.get("id") or "").lower()
+    if ident:
+        names.append(ident)
+    if any(name in NOISE_ATTR_NAMES for name in names):
+        return True
+    return bool(_attr_words(classes) & NOISE_ATTR_WORDS) or bool(
+        _attr_words(ident) & NOISE_ATTR_WORDS
+    )
+
+
+def _prune_noise(soup: BeautifulSoup) -> None:
+    """删掉脚本、导航、页脚，以及 class/id 表明是推荐/分享/评论/反馈的整块元素。"""
+    body = soup.body or soup
+    body_chars = len(body.get_text("", strip=True))
+    for tag in soup(NOISE_TAGS):
+        tag.decompose()
+    for tag in list(body.find_all(True)):
+        if getattr(tag, "decomposed", False) or not _is_noise_element(tag):
+            continue
+        # 整页正文都包在这个元素里（如 class="content-sidebar" 的布局容器）时保留
+        if body_chars and len(tag.get_text("", strip=True)) >= body_chars * 0.5:
+            continue
+        tag.decompose()
+
+
+def _is_cjk(ch: str) -> bool:
+    return bool(ch) and (
+        "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf" or "\uf900" <= ch <= "\ufaff"
+    )
+
+
+def _append_text(buf: list[str], text: str) -> None:
+    """拼接行内文本：英文/数字之间补空格，中文之间不补。"""
+    if not text:
+        return
+    text = text.replace("\xa0", " ")
+    if buf and not buf[-1][-1:].isspace() and not text[:1].isspace():
+        left, right = buf[-1][-1:], text[:1]
+        if not (_is_cjk(left) or _is_cjk(right)):
+            buf.append(" ")
+    buf.append(text)
+
+
+def _fallback_lines(root: Tag | BeautifulSoup) -> list[str]:
+    """没有 p/li/h 等块标签时按块级元素断行提取文本。
+
+    不再对整棵子树 get_text("\\n")，避免代码高亮 <span> 把一句话拆成很多碎片。
+    """
+    lines: list[str] = []
+    seen: set[str] = set()
+    buf: list[str] = []
+
+    def add(text: str) -> None:
+        if len(text) >= 2 and text not in seen:
+            seen.add(text)
+            lines.append(text)
+
+    def flush() -> None:
+        if not buf:
+            return
+        text = _clean_line("".join(buf))
+        buf.clear()
+        add(text)
+
+    def walk(node: Tag | BeautifulSoup) -> None:
+        for child in node.children:
+            if isinstance(child, Tag):
+                name = child.name
+                if name in NOISE_TAGS:
+                    continue
+                if name == "br":
+                    buf.append(" ")
+                elif name == "pre":
+                    flush()
+                    for raw in child.get_text("", strip=False).splitlines():
+                        add(_clean_line(raw))
+                elif name in BLOCK_SEPARATOR_TAGS:
+                    flush()
+                    walk(child)
+                    flush()
+                elif name == "a":
+                    # 没有块标签的页面多是导航/页脚，链接各占一行，便于随后整段识别为链接列表
+                    flush()
+                    walk(child)
+                    flush()
+                else:
+                    walk(child)
+            elif isinstance(child, NavigableString) and not isinstance(child, Comment):
+                _append_text(buf, str(child))
+
+    walk(root)
+    flush()
+    return lines
+
+
+def _is_community_line(line: str) -> bool:
+    return len(line) <= COMMUNITY_LINE_MAX_CHARS and bool(COMMUNITY_RE.search(line))
+
+
+def _looks_like_link_line(line: str) -> bool:
+    """短、没有句末标点的一行，通常是导航项或推荐/相关链接标题。"""
+    if not line or len(line) > LINK_LINE_MAX_CHARS:
+        return False
+    return not SENTENCE_END_RE.search(line)
+
+
+def _cut_related_tail(lines: list[str]) -> list[str]:
+    for i, line in enumerate(lines):
+        if i == 0 or not RELATED_HEADING_RE.match(line):
+            continue
+        rest = lines[i + 1 :]
+        if i * 2 >= len(lines) or all(_looks_like_link_line(item) for item in rest):
+            return lines[:i]
+    return lines
+
+
+def _clean_lines(lines: list[str]) -> list[str]:
+    """去掉固定套话行、相关推荐段和文末成串的链接标题。"""
+    kept = [
+        line for line in lines if not BOILERPLATE_RE.search(line) and not _is_community_line(line)
+    ]
+    kept = _cut_related_tail(kept)
+    end = len(kept)
+    while end > 0 and _looks_like_link_line(kept[end - 1]):
+        end -= 1
+    tail = kept[end:]
+    # 末尾连续两行以上、且总长度够一行导航的短句才按导航/推荐链接截掉，避免误删短段落
+    if len(tail) >= 2 and sum(len(line) for line in tail) >= 20:
+        kept = kept[:end]
+    return kept
+
+
 def _content_root(soup: BeautifulSoup) -> Tag | BeautifulSoup:
     """选出最像正文的容器：优先 article/main，其次是段落文本最多的区块。"""
     preferred: list[Tag] = []
@@ -532,8 +799,7 @@ def parse_page(html: str, final_url: str, *, image_limit: int = 4) -> dict[str, 
     site_name = decode_entities(_meta_value(soup, "og:site_name") or host_of(final_url))
     images = parse_images(html, final_url, limit=image_limit)
 
-    for tag in soup(NOISE_TAGS):
-        tag.decompose()
+    _prune_noise(soup)
     root = _content_root(soup)
 
     lines: list[str] = []
@@ -554,9 +820,9 @@ def parse_page(html: str, final_url: str, *, image_limit: int = 4) -> dict[str, 
         lines.append(text)
 
     if not lines:
-        fallback = root.get_text("\n", strip=True)
-        lines = [line for line in (_clean_line(x) for x in fallback.splitlines()) if len(line) >= 2]
+        lines = _fallback_lines(root)
 
+    lines = _clean_lines(lines)
     full_text = "\n\n".join(lines)
     text_length = len(full_text)
     truncated = text_length > MAX_PAGE_TEXT

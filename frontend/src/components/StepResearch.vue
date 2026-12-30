@@ -40,6 +40,7 @@ function contentLabel(s: { contentStatus?: string; contentLength?: number; conte
     return `全文已保存 ${s.contentLength ?? s.content?.length ?? 0} 字`
   }
   if (s.contentStatus === 'failed') return '全文抓取失败'
+  if (s.contentStatus === 'duplicate') return '正文与其他资料重复'
   if (s.contentStatus === 'empty') return '未提取到正文'
   if (s.contentStatus === 'skipped') return '占位资料，未抓取'
   if (s.content) return `全文已保存 ${s.content.length} 字`
@@ -184,7 +185,7 @@ async function addManual(): Promise<void> {
               <template v-if="s.date"> · {{ s.date }}</template>
               <template v-if="s.angle"> · 角度：{{ s.angle }}</template>
               <template v-if="contentLabel(s)"> · {{ contentLabel(s) }}</template>
-              <template v-if="s.contentStatus === 'failed' && s.contentError">（{{ s.contentError }}）</template>
+              <template v-if="(s.contentStatus === 'failed' || s.contentStatus === 'duplicate') && s.contentError">（{{ s.contentError }}）</template>
             </div>
             <details v-if="s.content" class="src-full">
               <summary>查看全文（{{ s.contentLength ?? s.content.length }} 字{{ s.contentTruncated ? '，已截断' : '' }}）</summary>

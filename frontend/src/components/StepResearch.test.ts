@@ -65,6 +65,14 @@ describe('StepResearch', () => {
           contentStatus: 'failed',
           contentError: 'HTTP 403',
         },
+        {
+          title: '来源三',
+          url: 'https://mirror.example.com/a',
+          snippet: '摘要三',
+          site: 'news.example.com',
+          contentStatus: 'duplicate',
+          contentError: '与第 1 篇资料正文相同',
+        },
       ],
       images: [
         {
@@ -82,7 +90,7 @@ describe('StepResearch', () => {
     })
     const w = setup(project)
     const items = w.findAll('[data-testid="source-item"]')
-    expect(items).toHaveLength(2)
+    expect(items).toHaveLength(3)
     expect(items[0].text()).toContain('全文已保存 15 字')
     expect(items[0].find('details').exists()).toBe(true)
     expect(items[0].get('.src-content').text()).toContain('第一段完整正文。')
@@ -91,6 +99,9 @@ describe('StepResearch', () => {
     expect(items[1].text()).toContain('全文抓取失败')
     expect(items[1].text()).toContain('HTTP 403')
     expect(items[1].findAll('.src-img')).toHaveLength(0)
+    expect(items[2].text()).toContain('正文与其他资料重复')
+    expect(items[2].text()).toContain('与第 1 篇资料正文相同')
+    expect(items[2].find('details').exists()).toBe(false)
 
     const gallery = w.get('[data-testid="research-images"]')
     expect(gallery.text()).toContain('已保存配图（1）')

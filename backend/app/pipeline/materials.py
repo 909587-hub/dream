@@ -111,13 +111,14 @@ def content_source_indexes(research: dict[str, Any] | None) -> list[int]:
 
 
 def usable_source_indexes(research: dict[str, Any] | None) -> list[int]:
-    """资料里可用于写作的全部编号：有正文或检索摘要，且不是占位。"""
+    """资料里可用于写作的全部编号：有正文或检索摘要，且不是占位或重复页。"""
     sources = (research or {}).get("sources") or []
     return [
         idx
         for idx, source in enumerate(sources)
         if isinstance(source, dict)
         and not source.get("placeholder")
+        and source.get("contentStatus") != "duplicate"
         and (str(source.get("content") or "").strip() or str(source.get("snippet") or "").strip())
     ]
 

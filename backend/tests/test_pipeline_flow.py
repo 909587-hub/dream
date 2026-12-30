@@ -235,6 +235,95 @@ async def test_run_research_angles_search_dedupe_and_digest(
     assert events[1]["angles"] == ["AI 芯片 进展", "AI 芯片 影响"]
 
 
+def test_canonical_url_key_ignores_usercode() -> None:
+    assert (
+        research_mod.canonical_url_key(
+            "https://help.aliyun.com/zh/model-studio/model-pricing?userCode=r3yteowb"
+        )
+        == "help.aliyun.com/zh/model-studio/model-pricing"
+    )
+
+
+def test_dedupe_source_content_marks_identical_pages() -> None:
+    long_text = "同一篇文档的正文，包含价格和参数说明。" * 10
+    sources = [
+        {"url": "https://a.com/p", "content": long_text, "contentStatus": "ok"},
+        {
+            "url": "https://a.com/p?userCode=x",
+            "content": long_text,
+            "contentStatus": "ok",
+            "contentLength": len(long_text),
+            "contentTruncated": False,
+        },
+        {"url": "https://b.com/q", "content": "另一篇：" + long_text, "contentStatus": "ok"},
+        {"url": "https://c.com/r", "content": "短。", "contentStatus": "ok"},
+        {"url": "https://d.com/s", "content": "短。", "contentStatus": "ok"},
+        {"url": "https://e.com/t", "content": "", "contentStatus": "failed"},
+    ]
+    research_mod.dedupe_source_content(sources)
+    assert [s["contentStatus"] for s in sources] == [
+        "ok",
+        "duplicate",
+        "ok",
+        "ok",
+        "ok",
+        "failed",
+    ]
+    assert sources[1]["content"] == ""
+    assert sources[1]["contentError"] == "与第 1 篇资料正文相同"
+    assert "contentLength" not in sources[1]
+    assert "contentTruncated" not in sources[1]
+    # 第一篇与短文本保持原样
+    assert sources[0]["content"] == long_text
+    assert sources[3]["content"] == "短。"
+    assert "contentError" not in sources[0]
+
+
+async def test_run_research_marks_duplicate_page_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    long_text = "同一篇文档的正文，包含价格和参数说明。" * 10
+
+    async def fake_complete_json(role: str, **kwargs: Any) -> tuple[Any, Completion]:
+        if "互补检索词" in (kwargs.get("system") or ""):
+            return {"angles": ["q1"]}, Completion(text="")
+        return {"summary": "s", "facts": [], "quotes": [], "gaps": []}, Completion(text="")
+
+    async def fake_search(query: str, *, limit: int = 8, intent: str = "research") -> dict:
+        return {
+            "degraded": False,
+            "note": "",
+            "hits": [
+                {"title": "价格文档", "url": "https://a.com/p", "snippet": "s", "site": "a.com"},
+                {
+                    "title": "价格文档（镜像站）",
+                    "url": "https://mirror.a.com/p",
+                    "snippet": "s",
+                    "site": "mirror.a.com",
+                },
+            ],
+        }
+
+    async def fake_fetch_page(url: str, *, image_limit: int = 4) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "url": url,
+            "siteName": "a.com",
+            "text": long_text,
+            "textLength": len(long_text),
+            "truncated": False,
+            "images": [],
+        }
+
+    monkeypatch.setattr(research_mod, "complete_json", fake_complete_json)
+    monkeypatch.setattr(research_mod, "search", fake_search)
+    monkeypatch.setattr(research_mod, "fetch_page", fake_fetch_page)
+
+    res = await research_mod.run_research("主题")
+    assert [s["contentStatus"] for s in res["sources"]] == ["ok", "duplicate"]
+    assert res["sources"][1]["content"] == ""
+
+
 def test_canonical_url_and_title_dedupe() -> None:
     assert research_mod.canonical_url_key("https://www.A.com/x/?a=1#frag") == "a.com/x?a=1"
     assert research_mod.canonical_url_key("http://a.com:80/x?utm_source=t&spm=1") == "a.com/x"

@@ -458,6 +458,112 @@ def test_parse_page_falls_back_to_paragraph_div_and_truncates(
     assert small["textLength"] == len("主内容一\n\n主内容二\n\n主内容三")
 
 
+NOISY_ARTICLE_PAGE = """<!doctype html>
+<html><head><title>有噪声的文章</title></head><body>
+<main>
+<article class="markdown-body">
+<blockquote class="sr-only"><h2>Documentation Index</h2><p>Fetch the complete documentation index at: /llms.txt</p></blockquote>
+<h1>有噪声的文章</h1>
+<p>第一段正文，交代事情经过。</p>
+<p>第二段正文，给出具体数字和细节。</p>
+<h2>相关推荐</h2>
+<ul>
+<li>另一篇文章：完全无关的推荐标题</li>
+<li>再一篇文章：另一个推荐标题</li>
+</ul>
+</article>
+<div class="feedback-toolbar"><p>Was this page helpful?</p></div>
+<section id="news-related-sec"><h2>相关资讯</h2><p>页尾相关资讯列表项</p></section>
+</main>
+</body></html>"""
+
+
+def test_parse_page_strips_boilerplate_lines_and_related_tail() -> None:
+    page = scrape.parse_page(NOISY_ARTICLE_PAGE, "https://docs.example.com/glm")
+    assert page["text"] == (
+        "有噪声的文章\n\n第一段正文，交代事情经过。\n\n第二段正文，给出具体数字和细节。"
+    )
+
+
+def test_parse_page_drops_footer_community_and_legal_lines() -> None:
+    html = """<html><head><title>T</title></head><body><article>
+<p>这是真正的正文段落，讲了产品发布的时间和参数。</p>
+<p>这是第二段正文，讲了价格和开放范围。</p>
+<p>加入社群</p>
+<p>微信群</p>
+<p>扫码加入开发者交流群</p>
+<p>编辑：罗浩</p>
+<p>声明：本文内容不构成投资建议，据此操作风险自担。</p>
+<p>Copyright © 2013 - 2026 Tencent Cloud. All Rights Reserved.</p>
+<p>Was this page helpful?</p>
+<p>相关阅读</p>
+<p>某篇无关旧文</p>
+</article></body></html>"""
+    page = scrape.parse_page(html, "https://news.example.com/a")
+    assert page["text"] == (
+        "这是真正的正文段落，讲了产品发布的时间和参数。\n\n这是第二段正文，讲了价格和开放范围。"
+    )
+
+
+def test_parse_page_keeps_related_heading_with_real_content_after_it() -> None:
+    html = """<html><body><article>
+<p>开头段落，说明为什么值得关注这件事。</p>
+<h2>相关背景</h2>
+<p>这一段是正文的延续，解释相关背景，并不是推荐链接列表。</p>
+<p>这一段继续展开，讲清楚对普通读者的影响。</p>
+<p>结尾段落，给出作者的判断和结论。</p>
+</article></body></html>"""
+    text = scrape.parse_page(html, "https://news.example.com/a")["text"]
+    assert "相关背景" in text
+    assert "结尾段落" in text
+
+
+def test_parse_page_cleans_page_without_block_tags() -> None:
+    html = """<html><body><div class="blob">
+<table><tbody>
+<tr><td><span>GLM</span><span>-5.4</span> <span>License</span></td></tr>
+<tr><td>Permission <span class="hljs-keyword">is</span> hereby granted, free of charge, to any person obtaining a copy.</td></tr>
+<tr><td>第二行：若被许可方在任意连续</td></tr>
+<tr><td>12 个月内累计总收入超过 10 亿美元，须通过安全审查。</td></tr>
+</tbody></table>
+</div></body></html>"""
+    page = scrape.parse_page(html, "https://models.example.com/blob/LICENSE")
+    lines = page["text"].split("\n\n")
+    assert "GLM -5.4 License" in lines
+    assert any(line.startswith("Permission is hereby granted") for line in lines)
+    assert not any(line.strip() in {"GLM", "-5.4", "is", "12"} for line in lines)
+
+
+def test_parse_page_drops_nav_only_page() -> None:
+    html = """<html><body><div>
+<div><a href="#">Terms</a></div><div><a href="#">Privacy</a></div>
+<div><a href="#">More</a></div><div><a href="#">About</a></div>
+<div><a href="#">Press</a></div><div><a href="#">Copyright</a></div>
+<div><a href="#">Contact us</a></div><div><a href="#">Creators</a></div>
+</div></body></html>"""
+    page = scrape.parse_page(html, "https://video.example.com/watch?v=1")
+    assert page["text"] == ""
+    assert page["textLength"] == 0
+
+
+def test_parse_page_keeps_title_inside_article_header() -> None:
+    html = """<html><body><article>
+<div class="article-header"><h1>文章标题</h1></div>
+<p>正文第一段，包含主要内容。</p>
+<section class="article-download-cta"><p>下一步</p><h2>下载客户端</h2></section>
+</article></body></html>"""
+    text = scrape.parse_page(html, "https://news.example.com/a")["text"]
+    assert text == "文章标题\n\n正文第一段，包含主要内容。"
+
+
+def test_parse_page_does_not_prune_wrapper_holding_the_article() -> None:
+    body = "<p>正文段落一，包含事件的完整经过。</p><p>正文段落二，继续补充细节。</p>"
+    html = f'<html><body><div class="sidebar-layout">{body}</div></body></html>'
+    text = scrape.parse_page(html, "https://news.example.com/a")["text"]
+    assert "正文段落一" in text
+    assert "正文段落二" in text
+
+
 @respx.mock
 async def test_fetch_page_ok_and_failures(public_dns: None) -> None:
     respx.get("https://news.example.com/a").mock(
